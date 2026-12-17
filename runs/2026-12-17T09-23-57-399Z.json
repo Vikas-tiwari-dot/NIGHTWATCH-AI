@@ -1,0 +1,143 @@
+{
+  "project": "NIGHTWATCH AI",
+  "startedAt": "2026-12-17T09:23:57.399Z",
+  "finishedAt": "2026-12-17T09:23:57.440Z",
+  "input": "\nfunction divide(a, b) {\n  return a / b;\n}\n\nconst users = [\"Vikas\", \"Yashi\"];\n\nconsole.log(users[10].toUpperCase());\n",
+  "workflowResult": {
+    "id": "workflow_run_18633859-a791-4d76-8a14-3dd58e5e3656",
+    "workflowId": "nightwatch-ai-engineering-workflow",
+    "traceId": "trace_6b246bbe-d476-4b58-b892-565f46cde557",
+    "status": "refused",
+    "startedAt": "2026-12-17T09:23:57.406Z",
+    "endedAt": "2026-12-17T09:23:57.432Z",
+    "supersteps": 2,
+    "output": {
+      "error": "Agent contract blocked:\n$.model: No provider is registered for model 'groq:openai/gpt-oss-120b'. Register a provider matching the agent's model id: providers: [model] for createOmega/runAgent, or registry.register(model) on a ProviderRegistry for createAgentContract/OmegaRuntime. runAgent's providerFromModel is consulted only for vendor:model ids when no providers are given."
+    },
+    "steps": [
+      {
+        "nodeId": "input",
+        "kind": "input",
+        "status": "succeeded",
+        "superstep": 0,
+        "startedAt": "2026-12-17T09:23:57.407Z",
+        "endedAt": "2026-12-17T09:23:57.409Z",
+        "input": "\nfunction divide(a, b) {\n  return a / b;\n}\n\nconst users = [\"Vikas\", \"Yashi\"];\n\nconsole.log(users[10].toUpperCase());\n",
+        "output": "\nfunction divide(a, b) {\n  return a / b;\n}\n\nconst users = [\"Vikas\", \"Yashi\"];\n\nconsole.log(users[10].toUpperCase());\n"
+      },
+      {
+        "nodeId": "scanner",
+        "kind": "agent",
+        "status": "failed",
+        "superstep": 1,
+        "startedAt": "2026-12-17T09:23:57.412Z",
+        "endedAt": "2026-12-17T09:23:57.432Z",
+        "input": "\nfunction divide(a, b) {\n  return a / b;\n}\n\nconst users = [\"Vikas\", \"Yashi\"];\n\nconsole.log(users[10].toUpperCase());\n",
+        "error": "Agent contract blocked:\n$.model: No provider is registered for model 'groq:openai/gpt-oss-120b'. Register a provider matching the agent's model id: providers: [model] for createOmega/runAgent, or registry.register(model) on a ProviderRegistry for createAgentContract/OmegaRuntime. runAgent's providerFromModel is consulted only for vendor:model ids when no providers are given.",
+        "metadata": {
+          "refusal": {
+            "kind": "setup"
+          }
+        }
+      }
+    ],
+    "checkpoints": [
+      {
+        "id": "workflow_checkpoint_aafb01eb-8b87-4b1f-8068-2edf3f7b27cb",
+        "phase": "after_superstep",
+        "superstep": 0,
+        "createdAt": "2026-12-17T09:23:57.412Z",
+        "completedNodeIds": [
+          "input"
+        ],
+        "scheduledNodeIds": [
+          "input"
+        ],
+        "matchedEdgeIds": [
+          "input-scanner"
+        ],
+        "nextNodeIds": [
+          "scanner"
+        ],
+        "state": {
+          "input": "\nfunction divide(a, b) {\n  return a / b;\n}\n\nconst users = [\"Vikas\", \"Yashi\"];\n\nconsole.log(users[10].toUpperCase());\n",
+          "nodes": {
+            "input": "\nfunction divide(a, b) {\n  return a / b;\n}\n\nconst users = [\"Vikas\", \"Yashi\"];\n\nconsole.log(users[10].toUpperCase());\n"
+          },
+          "steps": [
+            {
+              "nodeId": "input",
+              "kind": "input",
+              "status": "succeeded",
+              "superstep": 0,
+              "startedAt": "2026-12-17T09:23:57.407Z",
+              "endedAt": "2026-12-17T09:23:57.409Z",
+              "input": "\nfunction divide(a, b) {\n  return a / b;\n}\n\nconst users = [\"Vikas\", \"Yashi\"];\n\nconsole.log(users[10].toUpperCase());\n",
+              "output": "\nfunction divide(a, b) {\n  return a / b;\n}\n\nconst users = [\"Vikas\", \"Yashi\"];\n\nconsole.log(users[10].toUpperCase());\n"
+            }
+          ]
+        },
+        "graphFingerprint": "c3a621b38ac756bbf66e1f85ca2264f1363b81683190fb445e74896a030259f2"
+      },
+      {
+        "id": "workflow_checkpoint_c7818f71-33a8-415b-8db7-060302f4700a",
+        "phase": "failed",
+        "superstep": 1,
+        "createdAt": "2026-12-17T09:23:57.432Z",
+        "completedNodeIds": [
+          "input"
+        ],
+        "scheduledNodeIds": [
+          "input",
+          "scanner"
+        ],
+        "matchedEdgeIds": [
+          "input-scanner"
+        ],
+        "nextNodeIds": [],
+        "state": {
+          "input": "\nfunction divide(a, b) {\n  return a / b;\n}\n\nconst users = [\"Vikas\", \"Yashi\"];\n\nconsole.log(users[10].toUpperCase());\n",
+          "nodes": {
+            "input": "\nfunction divide(a, b) {\n  return a / b;\n}\n\nconst users = [\"Vikas\", \"Yashi\"];\n\nconsole.log(users[10].toUpperCase());\n"
+          },
+          "steps": [
+            {
+              "nodeId": "input",
+              "kind": "input",
+              "status": "succeeded",
+              "superstep": 0,
+              "startedAt": "2026-12-17T09:23:57.407Z",
+              "endedAt": "2026-12-17T09:23:57.409Z",
+              "input": "\nfunction divide(a, b) {\n  return a / b;\n}\n\nconst users = [\"Vikas\", \"Yashi\"];\n\nconsole.log(users[10].toUpperCase());\n",
+              "output": "\nfunction divide(a, b) {\n  return a / b;\n}\n\nconst users = [\"Vikas\", \"Yashi\"];\n\nconsole.log(users[10].toUpperCase());\n"
+            },
+            {
+              "nodeId": "scanner",
+              "kind": "agent",
+              "status": "failed",
+              "superstep": 1,
+              "startedAt": "2026-12-17T09:23:57.412Z",
+              "endedAt": "2026-12-17T09:23:57.432Z",
+              "input": "\nfunction divide(a, b) {\n  return a / b;\n}\n\nconst users = [\"Vikas\", \"Yashi\"];\n\nconsole.log(users[10].toUpperCase());\n",
+              "error": "Agent contract blocked:\n$.model: No provider is registered for model 'groq:openai/gpt-oss-120b'. Register a provider matching the agent's model id: providers: [model] for createOmega/runAgent, or registry.register(model) on a ProviderRegistry for createAgentContract/OmegaRuntime. runAgent's providerFromModel is consulted only for vendor:model ids when no providers are given.",
+              "metadata": {
+                "refusal": {
+                  "kind": "setup"
+                }
+              }
+            }
+          ]
+        },
+        "graphFingerprint": "c3a621b38ac756bbf66e1f85ca2264f1363b81683190fb445e74896a030259f2"
+      }
+    ],
+    "refusal": {
+      "kind": "setup"
+    },
+    "metadata": {
+      "refusal": {
+        "kind": "setup"
+      }
+    }
+  }
+}
