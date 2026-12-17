@@ -1,16 +1,14 @@
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
-
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import {
   AgentWorkflowRunner,
   type AgentWorkflowCheckpoint,
   type AgentWorkflowStepResult
 } from "@future-agi/omega-core/workflow";
-
 import { createOmega } from "@future-agi/omega-core/framework";
 import { createProviderFromModel } from "@future-agi/omega-core";
-
 import { nightwatchWorkflow } from "./omega/workflow.js";
+import { fetchSonarIssues } from "./services/sonarqube.js";
 import {
   loadRecoveryState,
   saveRecoveryState,
@@ -29,15 +27,23 @@ const checkpointPath = "runs/recovery-state.json";
 const resumeMode = process.argv.includes("--resume");
 const crashAfterScanner = process.argv.includes("--crash-after-scanner");
 
-const sampleCode = `
-function divide(a, b) {
-  return a / b;
+async function collectSourceFiles(directory = "src"): Promise<string> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const files: string[] = [];
+
+  for (const entry of entries) {
+    const fullPath = `${directory}/${entry.name}`;
+
+    if (entry.isDirectory()) {
+      files.push(await collectSourceFiles(fullPath));
+    } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+      const content = await readFile(fullPath, "utf8");
+      files.push(`\\n--- FILE: ${fullPath} ---\\n${content}`);
+    }
+  }
+
+  return files.join("\\n");
 }
-
-const users = ["Vikas", "Yashi"];
-
-console.log(users[10].toUpperCase());
-`;
 
 async function main() {
   await mkdir("runs", { recursive: true });
@@ -46,17 +52,13 @@ async function main() {
 
   if (resumeMode) {
     if (!existsSync(checkpointPath)) {
-      throw new Error(
-        "No saved checkpoint found. Run without --resume first."
-      );
+      throw new Error("No saved checkpoint found. Run without --resume first.");
     }
 
     recovery = await loadRecoveryState(checkpointPath);
 
     if (recovery.checkpoint.phase === "finished") {
-      throw new Error(
-        "Latest checkpoint is already finished. Start a new run."
-      );
+      throw new Error("Latest checkpoint is already finished. Start a new run.");
     }
 
     console.log("\n♻️ Resuming NIGHTWATCH from saved checkpoint...");
@@ -67,19 +69,28 @@ async function main() {
     console.log("\n🌙 NIGHTWATCH AI — Starting new Omega workflow...\n");
   }
 
+  let workflowInput: string;
+
+  if (recovery) {
+    workflowInput = recovery.input;
+  } else {
+    const sonarResult = await fetchSonarIssues();
+
+    workflowInput = JSON.stringify({
+      sourceCode: await collectSourceFiles(),
+      sonarIssues: sonarResult.issues,
+      sonarIssueCount: sonarResult.total
+    });
+
+    console.log(`🔎 SonarQube unresolved issues: ${sonarResult.total}`);
+  }
+
   const runStartedAt = recovery?.startedAt ?? new Date().toISOString();
-
-  const provider = createProviderFromModel(
-    "groq:openai/gpt-oss-120b"
-  );
-
-  const omega = createOmega({
-    providers: [provider]
-  });
+  const provider = createProviderFromModel("groq:openai/gpt-oss-120b");
+  const omega = createOmega({ providers: [provider] });
 
   const steps: AgentWorkflowStepResult[] = recovery?.steps ?? [];
-  const checkpoints: AgentWorkflowCheckpoint[] =
-    recovery?.checkpoints ?? [];
+  const checkpoints: AgentWorkflowCheckpoint[] = recovery?.checkpoints ?? [];
 
   let crashTriggered = false;
 
@@ -107,7 +118,7 @@ async function main() {
         project: "NIGHTWATCH AI",
         runId: recovery?.runId ?? context.workflowRunId,
         startedAt: runStartedAt,
-        input: recovery?.input ?? sampleCode,
+        input: workflowInput,
         checkpoint,
         steps: [...steps],
         checkpoints: [...checkpoints]
@@ -136,7 +147,7 @@ async function main() {
   const result = resumeMode && recovery
     ? await runner.resume(
         nightwatchWorkflow.workflow,
-        { input: recovery.input },
+        { input: workflowInput },
         {
           checkpoint: recovery.checkpoint,
           previousSteps: recovery.steps,
@@ -144,9 +155,10 @@ async function main() {
           runId: recovery.runId
         }
       )
-    : await runner.run(nightwatchWorkflow.workflow, {
-        input: sampleCode
-      });
+    : await runner.run(
+        nightwatchWorkflow.workflow,
+        { input: workflowInput }
+      );
 
   const finishedAt = new Date().toISOString();
 
@@ -160,11 +172,7 @@ async function main() {
 
   const logName = `runs/${finishedAt.replace(/[:.]/g, "-")}.json`;
 
-  await writeFile(
-    logName,
-    JSON.stringify(evidence, null, 2),
-    "utf8"
-  );
+  await writeFile(logName, JSON.stringify(evidence, null, 2), "utf8");
 
   console.log("\n📋 WORKFLOW RESULT");
   console.log("Status:", result.status);
