@@ -1,3 +1,4 @@
+import { guardProposal } from "./proposal-guard.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
@@ -51,7 +52,8 @@ function validateReview(value: unknown): TirionReview | null {
     !review.false_positives.every((item) => typeof item === "string") ||
     !Array.isArray(review.safety_concerns) ||
     !review.safety_concerns.every((item) => typeof item === "string") ||
-    typeof review.recommendation !== "string"
+    typeof review.recommendation !== "string" ||
+    !review.recommendation.trim()
   ) {
     return null;
   }
@@ -66,12 +68,35 @@ function validateReview(value: unknown): TirionReview | null {
   };
 }
 
+export function extractReviewJson(rawReview: string): string {
+  let jsonText = rawReview.trim().replace(/^```(?:json)?\s*/i, "");
+
+  if (jsonText.endsWith("```")) {
+    jsonText = jsonText.slice(0, -3);
+  }
+
+  return jsonText.trim();
+}
+
 export async function reviewTirionProposal(
   input: TirionReviewInput
 ): Promise<TirionReview> {
   if (!input.proposal.trim()) {
     return rejectedReview("Empty proposal cannot be reviewed.");
   }
+    const guard = guardProposal(
+      input.proposal,
+      input.sourceContext ?? ""
+    );
+
+    if (!guard.safe) {
+      return {
+        ...rejectedReview("Proposal contradicted verified source context."),
+        findings: guard.findings,
+        safety_concerns: guard.findings
+      };
+    }
+
 
   const directory = await mkdtemp(
     path.join(tmpdir(), "nightwatch-tirion-")
@@ -154,10 +179,7 @@ ${input.proposal}
     }
 
     const rawReview = await readFile(outputPath, "utf8");
-    const jsonText = rawReview.trim()
-      .replace(/^```(?:json)?\s*/i, "")
-      .replace(/\s*```$/, "")
-      .trim();
+    const jsonText = extractReviewJson(rawReview);
 
     const parsed: unknown = JSON.parse(jsonText);
     const validated = validateReview(parsed);

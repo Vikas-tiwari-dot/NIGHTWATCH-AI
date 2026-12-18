@@ -9,6 +9,7 @@ import { createOmega } from "@future-agi/omega-core/framework";
 import { createProviderFromModel } from "@future-agi/omega-core";
 import { nightwatchWorkflow } from "./omega/workflow.js";
 import { fetchSonarIssues } from "./services/sonarqube.js";
+import { reviewTirionProposal } from "./services/tirion.js";
 import {
   loadRecoveryState,
   saveRecoveryState,
@@ -160,6 +161,18 @@ async function main() {
         { input: workflowInput }
       );
 
+  const fixerStep = result.steps.find((step) => step.nodeId === "fixer");
+  const fixerOutput = fixerStep?.output as { content?: unknown } | undefined;
+  const proposal =
+    typeof fixerOutput?.content === "string" ? fixerOutput.content : "";
+
+  const tirionReview = result.status === "succeeded"
+    ? await reviewTirionProposal({
+        proposal,
+        sourceContext: workflowInput
+      })
+    : null;
+
   const finishedAt = new Date().toISOString();
 
   const evidence = {
@@ -167,7 +180,10 @@ async function main() {
     mode: resumeMode ? "resumed" : "new",
     startedAt: runStartedAt,
     finishedAt,
-    workflowResult: result
+    workflowResult: result,
+    tirionReview,
+    humanApprovalRequired: true,
+    patchApplied: false
   };
 
   const logName = `runs/${finishedAt.replace(/[:.]/g, "-")}.json`;
@@ -178,6 +194,9 @@ async function main() {
   console.log("Status:", result.status);
   console.log("Steps:", result.steps.map((step) => step.nodeId));
   console.log("Evidence:", logName);
+  console.log("Tirion verdict:", tirionReview?.verdict ?? "NOT RUN");
+  console.log("Human approval required: YES");
+  console.log("Patch applied: NO");
   console.log("Recovery state:", checkpointPath);
 
   if (result.status !== "succeeded") {

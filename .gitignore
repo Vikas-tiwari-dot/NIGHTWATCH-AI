@@ -5,4 +5,3 @@ dist/
 
 runs/*
 !runs/.gitkeep
-!runs/*.json
