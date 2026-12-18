@@ -155,8 +155,8 @@ ${input.proposal}
 
     const rawReview = await readFile(outputPath, "utf8");
     const jsonText = rawReview.trim()
-      .replace(/^```(?:json)?\\s*/i, "")
-      .replace(/\\s*```$/, "")
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/, "")
       .trim();
 
     const parsed: unknown = JSON.parse(jsonText);
