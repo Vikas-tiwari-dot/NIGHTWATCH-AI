@@ -107,3 +107,17 @@ describe("Tirion review validation", () => {
     })).toBeNull();
   });
 });
+
+describe("Tirion false positive validation", () => {
+  it("rejects non-string false positive entries", async () => {
+    const { validateReview } = await import("../src/services/tirion.js");
+
+    expect(validateReview({
+      verdict: "APPROVE",
+      findings: [],
+      false_positives: [123],
+      safety_concerns: [],
+      recommendation: "Review."
+    })).toBeNull();
+  });
+});

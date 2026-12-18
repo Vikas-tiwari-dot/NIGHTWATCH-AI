@@ -1,0 +1,274 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  runnerOptions: undefined as any,
+  run: vi.fn(),
+  resume: vi.fn(),
+  fetchSonarIssues: vi.fn(),
+  collectSourceFiles: vi.fn(),
+  reviewTirionProposal: vi.fn(),
+  saveRecoveryState: vi.fn(),
+  loadRecoveryState: vi.fn(),
+  mkdir: vi.fn(),
+  writeFile: vi.fn(),
+  createOmega: vi.fn(),
+  createProviderFromModel: vi.fn()
+}));
+
+vi.mock("node:fs/promises", () => ({
+  mkdir: mocks.mkdir,
+  writeFile: mocks.writeFile
+}));
+
+vi.mock("@future-agi/omega-core/workflow", () => ({
+  AgentWorkflowRunner: class {
+    constructor(options: any) {
+      mocks.runnerOptions = options;
+    }
+
+    run(...args: any[]) {
+      return mocks.run(...args);
+    }
+
+    resume(...args: any[]) {
+      return mocks.resume(...args);
+    }
+  }
+}));
+
+vi.mock("@future-agi/omega-core/framework", () => ({
+  createOmega: mocks.createOmega,
+  agent: (config: any) => config,
+  defineWorkflow: (config: any) => ({ workflow: config }),
+  inputStep: (id: string) => ({ id, kind: "input" }),
+  agentStep: (id: string, agent: any, config: any) => ({
+    id,
+    kind: "agent",
+    agent,
+    config
+  }),
+  outputStep: (id: string) => ({ id, kind: "output" })
+}));
+
+vi.mock("@future-agi/omega-core", () => ({
+  createProviderFromModel: mocks.createProviderFromModel
+}));
+
+vi.mock("../src/services/sonarqube.js", () => ({
+  fetchSonarIssues: mocks.fetchSonarIssues
+}));
+
+vi.mock("../src/services/source-collector.js", () => ({
+  collectSourceFiles: mocks.collectSourceFiles
+}));
+
+vi.mock("../src/services/tirion.js", () => ({
+  reviewTirionProposal: mocks.reviewTirionProposal
+}));
+
+vi.mock("../src/recovery/checkpoint-store.js", () => ({
+  saveRecoveryState: mocks.saveRecoveryState,
+  loadRecoveryState: mocks.loadRecoveryState
+}));
+
+import { runNightwatch } from "../src/orchestrator.js";
+
+const checkpoint = {
+  id: "checkpoint-1",
+  phase: "running",
+  completedNodeIds: ["scanner"],
+  nextNodeIds: ["fixer"]
+} as any;
+
+const workflowResult = {
+  status: "succeeded",
+  steps: [
+    {
+      nodeId: "fixer",
+      output: { content: "Proposed safe change." }
+    }
+  ]
+} as any;
+
+const recoveryState = {
+  project: "NIGHTWATCH AI",
+  runId: "run-previous",
+  startedAt: "2026-12-19T00:00:00.000Z",
+  input: '{"sourceCode":"existing source"}',
+  checkpoint,
+  steps: [],
+  checkpoints: []
+} as any;
+
+describe("NIGHTWATCH orchestrator", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.exitCode = 0;
+
+    mocks.mkdir.mockResolvedValue(undefined);
+    mocks.writeFile.mockResolvedValue(undefined);
+    mocks.saveRecoveryState.mockResolvedValue(undefined);
+
+    mocks.fetchSonarIssues.mockResolvedValue({
+      issues: [{ key: "ISSUE-1" }],
+      total: 1
+    });
+
+    mocks.collectSourceFiles.mockResolvedValue("source code");
+
+    mocks.reviewTirionProposal.mockResolvedValue({
+      verdict: "APPROVE",
+      humanApprovalRequired: true
+    });
+
+    mocks.createProviderFromModel.mockReturnValue({ id: "provider" });
+    mocks.createOmega.mockReturnValue({ runtime: {} });
+
+    mocks.run.mockResolvedValue(workflowResult);
+    mocks.resume.mockResolvedValue(workflowResult);
+  });
+
+  it("runs a new workflow and writes evidence", async () => {
+    await runNightwatch({
+      resumeMode: false,
+      crashAfterScanner: false,
+      checkpointPath: "test-runs/recovery.json"
+    });
+
+    expect(mocks.fetchSonarIssues).toHaveBeenCalledOnce();
+    expect(mocks.collectSourceFiles).toHaveBeenCalledOnce();
+    expect(mocks.run).toHaveBeenCalledOnce();
+    expect(mocks.resume).not.toHaveBeenCalled();
+
+    expect(mocks.reviewTirionProposal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        proposal: "Proposed safe change."
+      })
+    );
+
+    expect(mocks.writeFile).toHaveBeenCalledOnce();
+
+    const evidence = JSON.parse(mocks.writeFile.mock.calls[0][1]);
+
+    expect(evidence.mode).toBe("new");
+    expect(evidence.humanApprovalRequired).toBe(true);
+    expect(evidence.patchApplied).toBe(false);
+  });
+
+  it("resumes from a saved checkpoint without fetching new source", async () => {
+    mocks.loadRecoveryState.mockResolvedValue(recoveryState);
+
+    await runNightwatch({
+      resumeMode: true,
+      checkpointPath: "test-runs/recovery.json"
+    });
+
+    expect(mocks.loadRecoveryState).toHaveBeenCalledOnce();
+    expect(mocks.fetchSonarIssues).not.toHaveBeenCalled();
+    expect(mocks.collectSourceFiles).not.toHaveBeenCalled();
+    expect(mocks.resume).toHaveBeenCalledOnce();
+    expect(mocks.run).not.toHaveBeenCalled();
+  });
+
+  it("rejects a checkpoint that is already finished", async () => {
+    mocks.loadRecoveryState.mockResolvedValue({
+      ...recoveryState,
+      checkpoint: { ...checkpoint, phase: "finished" }
+    });
+
+    await expect(
+      runNightwatch({
+        resumeMode: true,
+        checkpointPath: "test-runs/recovery.json"
+      })
+    ).rejects.toThrow("Latest checkpoint is already finished.");
+
+    expect(mocks.resume).not.toHaveBeenCalled();
+  });
+
+  it("saves checkpoints and handles workflow events", async () => {
+    mocks.run.mockImplementation(async () => {
+      mocks.runnerOptions.onEvent({
+        kind: "workflow.step.finished",
+        step: { nodeId: "scanner" }
+      });
+
+      mocks.runnerOptions.onEvent({
+        kind: "workflow.step.failed",
+        nodeId: "fixer",
+        error: "simulated failure"
+      });
+
+      await mocks.runnerOptions.onCheckpoint(checkpoint, {
+        workflowRunId: "run-new"
+      });
+
+      return workflowResult;
+    });
+
+    await runNightwatch({
+      resumeMode: false,
+      checkpointPath: "test-runs/recovery.json"
+    });
+
+    expect(mocks.saveRecoveryState).toHaveBeenCalledOnce();
+
+    expect(mocks.saveRecoveryState).toHaveBeenCalledWith(
+      "test-runs/recovery.json",
+      expect.objectContaining({
+        project: "NIGHTWATCH AI",
+        runId: "run-new",
+        checkpoint
+      })
+    );
+  });
+
+  it("does not run Tirion when the workflow fails", async () => {
+    mocks.run.mockResolvedValue({
+      status: "failed",
+      steps: []
+    });
+
+    await runNightwatch({
+      resumeMode: false,
+      checkpointPath: "test-runs/recovery.json"
+    });
+
+    expect(mocks.reviewTirionProposal).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("triggers intentional crash after scanner checkpoint", async () => {
+    const exitSpy = vi
+      .spyOn(process, "exit")
+      .mockImplementation((() => undefined) as never);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    mocks.run.mockImplementation(async () => {
+      await mocks.runnerOptions.onCheckpoint(checkpoint, {
+        workflowRunId: "run-crash"
+      });
+      return workflowResult;
+    });
+
+    await runNightwatch({
+      resumeMode: false,
+      crashAfterScanner: true,
+      checkpointPath: "test-runs/crash.json"
+    });
+
+    expect(mocks.saveRecoveryState).toHaveBeenCalledWith(
+      "test-runs/crash.json",
+      expect.objectContaining({
+        runId: "run-crash",
+        checkpoint
+      })
+    );
+    expect(logSpy).toHaveBeenCalledWith(
+      "\n⚡ INTENTIONAL CRASH AFTER SCANNER"
+    );
+    expect(logSpy).toHaveBeenCalledWith("Checkpoint safely persisted.");
+    expect(exitSpy).toHaveBeenCalledWith(91);
+  });
+
+});

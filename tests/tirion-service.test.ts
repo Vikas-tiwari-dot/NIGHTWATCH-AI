@@ -154,3 +154,17 @@ describe("Tirion review service", () => {
     expect(mocks.rm).toHaveBeenCalledOnce();
   });
 });
+
+describe("Tirion non-Error failures", () => {
+  it("handles CLI rejection with a non-Error value", async () => {
+    mocks.execFileAsync.mockRejectedValueOnce("Unexpected CLI failure");
+
+    const result = await reviewTirionProposal({
+      proposal: "Add input validation."
+    });
+
+    expect(result.verdict).toBe("REJECT");
+    expect(result.error).toContain("Unexpected CLI failure");
+    expect(mocks.rm).toHaveBeenCalledOnce();
+  });
+});
