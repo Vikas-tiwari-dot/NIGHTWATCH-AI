@@ -271,4 +271,56 @@ describe("NIGHTWATCH orchestrator", () => {
     expect(exitSpy).toHaveBeenCalledWith(91);
   });
 
+
+  it("uses CLI resume flag and default checkpoint path when options are omitted", async () => {
+    const hadResume = process.argv.includes("--resume");
+
+    if (!hadResume) {
+      process.argv.push("--resume");
+    }
+
+    mocks.loadRecoveryState.mockResolvedValue(recoveryState);
+
+    try {
+      await runNightwatch();
+    } finally {
+      if (!hadResume) {
+        process.argv.splice(process.argv.lastIndexOf("--resume"), 1);
+      }
+    }
+
+    expect(mocks.loadRecoveryState).toHaveBeenCalledWith(
+      "runs/recovery-state.json"
+    );
+    expect(mocks.resume).toHaveBeenCalledOnce();
+    expect(mocks.run).not.toHaveBeenCalled();
+  });
+
+  it("does not add a checkpoint when its ID already exists", async () => {
+    mocks.loadRecoveryState.mockResolvedValue({
+      ...recoveryState,
+      checkpoints: [checkpoint]
+    });
+
+    mocks.resume.mockImplementation(async () => {
+      await mocks.runnerOptions.onCheckpoint(checkpoint, {
+        workflowRunId: "run-previous"
+      });
+
+      return workflowResult;
+    });
+
+    await runNightwatch({
+      resumeMode: true,
+      checkpointPath: "test-runs/recovery.json"
+    });
+
+    expect(mocks.saveRecoveryState).toHaveBeenCalledOnce();
+
+    const savedState = mocks.saveRecoveryState.mock.calls[0][1];
+
+    expect(savedState.checkpoints).toHaveLength(1);
+    expect(savedState.checkpoints[0].id).toBe(checkpoint.id);
+  });
+
 });
