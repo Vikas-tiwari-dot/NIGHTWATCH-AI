@@ -22,3 +22,88 @@ describe("Tirion JSON response parsing", () => {
       .toBe('{"verdict":"APPROVE"}');
   });
 });
+
+describe("Tirion review validation", () => {
+  it("accepts a valid APPROVE review", async () => {
+    const { validateReview } = await import("../src/services/tirion.js");
+
+    expect(validateReview({
+      verdict: "APPROVE",
+      findings: [],
+      false_positives: [],
+      safety_concerns: [],
+      recommendation: "The proposal is safe."
+    })).toMatchObject({
+      verdict: "APPROVE",
+      humanApprovalRequired: true
+    });
+  });
+
+  it("accepts a valid REJECT review", async () => {
+    const { validateReview } = await import("../src/services/tirion.js");
+
+    expect(validateReview({
+      verdict: "REJECT",
+      findings: ["Unsafe change"],
+      false_positives: [],
+      safety_concerns: ["Potential data loss"],
+      recommendation: "Do not proceed."
+    })?.verdict).toBe("REJECT");
+  });
+
+  it("rejects null and non-object values", async () => {
+    const { validateReview } = await import("../src/services/tirion.js");
+
+    expect(validateReview(null)).toBeNull();
+    expect(validateReview("APPROVE")).toBeNull();
+    expect(validateReview(42)).toBeNull();
+  });
+
+  it("rejects invalid verdicts", async () => {
+    const { validateReview } = await import("../src/services/tirion.js");
+
+    expect(validateReview({
+      verdict: "MAYBE",
+      findings: [],
+      false_positives: [],
+      safety_concerns: [],
+      recommendation: "Review."
+    })).toBeNull();
+  });
+
+  it("rejects missing or invalid arrays", async () => {
+    const { validateReview } = await import("../src/services/tirion.js");
+
+    expect(validateReview({
+      verdict: "APPROVE",
+      findings: "none",
+      false_positives: [],
+      safety_concerns: [],
+      recommendation: "Review."
+    })).toBeNull();
+  });
+
+  it("rejects non-string array entries", async () => {
+    const { validateReview } = await import("../src/services/tirion.js");
+
+    expect(validateReview({
+      verdict: "APPROVE",
+      findings: [123],
+      false_positives: [],
+      safety_concerns: [],
+      recommendation: "Review."
+    })).toBeNull();
+  });
+
+  it("rejects blank recommendations", async () => {
+    const { validateReview } = await import("../src/services/tirion.js");
+
+    expect(validateReview({
+      verdict: "APPROVE",
+      findings: [],
+      false_positives: [],
+      safety_concerns: [],
+      recommendation: "   "
+    })).toBeNull();
+  });
+});

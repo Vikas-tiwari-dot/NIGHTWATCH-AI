@@ -5,3 +5,9 @@ dist/
 
 runs/*
 !runs/.gitkeep
+
+# Test coverage reports
+coverage/
+
+# Temporary test backups
+*.bak

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import {
   AgentWorkflowRunner,
   type AgentWorkflowCheckpoint,
@@ -10,6 +10,7 @@ import { createProviderFromModel } from "@future-agi/omega-core";
 import { nightwatchWorkflow } from "./omega/workflow.js";
 import { fetchSonarIssues } from "./services/sonarqube.js";
 import { reviewTirionProposal } from "./services/tirion.js";
+import { collectSourceFiles } from "./services/source-collector.js";
 import {
   loadRecoveryState,
   saveRecoveryState,
@@ -27,24 +28,6 @@ if (!process.env.GROQ_API_KEY) {
 const checkpointPath = "runs/recovery-state.json";
 const resumeMode = process.argv.includes("--resume");
 const crashAfterScanner = process.argv.includes("--crash-after-scanner");
-
-async function collectSourceFiles(directory = "src"): Promise<string> {
-  const entries = await readdir(directory, { withFileTypes: true });
-  const files: string[] = [];
-
-  for (const entry of entries) {
-    const fullPath = `${directory}/${entry.name}`;
-
-    if (entry.isDirectory()) {
-      files.push(await collectSourceFiles(fullPath));
-    } else if (entry.isFile() && entry.name.endsWith(".ts")) {
-      const content = await readFile(fullPath, "utf8");
-      files.push(`\\n--- FILE: ${fullPath} ---\\n${content}`);
-    }
-  }
-
-  return files.join("\\n");
-}
 
 async function main() {
   await mkdir("runs", { recursive: true });

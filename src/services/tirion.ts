@@ -39,7 +39,7 @@ function rejectedReview(error: string): TirionReview {
   };
 }
 
-function validateReview(value: unknown): TirionReview | null {
+export function validateReview(value: unknown): TirionReview | null {
   if (typeof value !== "object" || value === null) return null;
 
   const review = value as Record<string, unknown>;
