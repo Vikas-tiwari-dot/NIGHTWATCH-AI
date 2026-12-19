@@ -110,7 +110,7 @@ export async function runNightwatch(
     process.argv.includes("--crash-after-scanner");
 
   const checkpointPath =
-    options.checkpointPath ?? "runs/recovery-state.json";
+    options.checkpointPath ?? process.env.NIGHTWATCH_CHECKPOINT_PATH ?? "runs/recovery-state.json";
 
   await mkdir("runs", { recursive: true });
 
@@ -218,7 +218,7 @@ export async function runNightwatch(
       };
 
       await saveRecoveryState(checkpointPath, state);
-      monitoringRunId = context.workflowRunId;
+      monitoringRunId = recovery?.runId ?? context.workflowRunId;
 
       await flushObservedEvents();
 
