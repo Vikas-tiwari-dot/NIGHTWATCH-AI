@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   evaluateApprovalResponse,
-  hashProposal
+  hashProposal,
+  requestHumanApproval
 } from "../src/services/approval.js";
 
 describe("human approval service", () => {
@@ -82,5 +83,104 @@ describe("human approval service", () => {
     expect(result.proposalHash).toMatch(/^[a-f0-9]{64}$/);
     expect(result.requestedAt).toBe(requestedAt.toISOString());
     expect(result.decidedAt).toBe(decidedAt.toISOString());
+  });
+});
+
+
+describe("interactive human approval", () => {
+  const proposal = "Proposed safe change.";
+
+  it("blocks an empty proposal before opening a terminal", async () => {
+    const createTerminal = vi.fn();
+
+    const result = await requestHumanApproval("   ", {
+      inputIsTTY: true,
+      outputIsTTY: true,
+      createTerminal
+    });
+
+    expect(result.status).toBe("BLOCKED");
+    expect(result.reason).toBe("Empty proposal cannot be approved.");
+    expect(createTerminal).not.toHaveBeenCalled();
+  });
+
+  it("blocks when either stream is not a TTY", async () => {
+    const createTerminal = vi.fn();
+
+    const result = await requestHumanApproval(proposal, {
+      inputIsTTY: true,
+      outputIsTTY: false,
+      createTerminal
+    });
+
+    expect(result.status).toBe("BLOCKED");
+    expect(result.reason).toContain("interactive terminal");
+    expect(createTerminal).not.toHaveBeenCalled();
+  });
+
+  it("approves only the exact proposal hash and closes the terminal", async () => {
+    const hash = hashProposal(proposal);
+    const terminal = {
+      question: vi.fn().mockResolvedValue(`APPROVE ${hash}`),
+      close: vi.fn()
+    };
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    try {
+      const result = await requestHumanApproval(proposal, {
+        inputIsTTY: true,
+        outputIsTTY: true,
+        createTerminal: () => terminal
+      });
+
+      expect(result.status).toBe("APPROVED");
+      expect(result.proposalHash).toBe(hash);
+      expect(terminal.question).toHaveBeenCalledOnce();
+      expect(terminal.close).toHaveBeenCalledOnce();
+      expect(log).toHaveBeenCalledWith("Proposal SHA-256:", hash);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("rejects a non-matching response and closes the terminal", async () => {
+    const terminal = {
+      question: vi.fn().mockResolvedValue("APPROVE wrong-hash"),
+      close: vi.fn()
+    };
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    try {
+      const result = await requestHumanApproval(proposal, {
+        inputIsTTY: true,
+        outputIsTTY: true,
+        createTerminal: () => terminal
+      });
+
+      expect(result.status).toBe("REJECTED");
+      expect(terminal.close).toHaveBeenCalledOnce();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("closes the terminal when reading the response throws", async () => {
+    const terminal = {
+      question: vi.fn().mockRejectedValue(new Error("input failed")),
+      close: vi.fn()
+    };
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    try {
+      await expect(requestHumanApproval(proposal, {
+        inputIsTTY: true,
+        outputIsTTY: true,
+        createTerminal: () => terminal
+      })).rejects.toThrow("input failed");
+
+      expect(terminal.close).toHaveBeenCalledOnce();
+    } finally {
+      log.mockRestore();
+    }
   });
 });

@@ -82,7 +82,7 @@ vi.mock("../src/recovery/checkpoint-store.js", () => ({
   loadRecoveryState: mocks.loadRecoveryState
 }));
 
-import { runNightwatch } from "../src/orchestrator.js";
+import { hasActualUnifiedDiff, runNightwatch } from "../src/orchestrator.js";
 
 const checkpoint = {
   id: "checkpoint-1",
@@ -468,4 +468,32 @@ describe("NIGHTWATCH orchestrator", () => {
     expect(evidence.patchApplied).toBe(false);
   });
 
+});
+
+
+describe("unified diff validation", () => {
+  it("rejects a file header without a matching new-file header", () => {
+    expect(hasActualUnifiedDiff(
+      "--- a/src/example.ts\n+++ invalid\n@@ -1 +1 @@\n-old\n+new"
+    )).toBe(false);
+  });
+
+  it("stops a file section when the next old-file header appears", () => {
+    expect(hasActualUnifiedDiff(
+      [
+        "--- a/src/first.ts",
+        "+++ b/src/first.ts",
+        "@@ -1 +1 @@",
+        " unchanged",
+        "--- a/src/second.ts",
+        "+++ b/src/second.ts"
+      ].join("\n")
+    )).toBe(false);
+  });
+
+  it("accepts a valid changed line in a unified diff", () => {
+    expect(hasActualUnifiedDiff(
+      "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-old\n+new"
+    )).toBe(true);
+  });
 });

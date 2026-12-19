@@ -57,8 +57,20 @@ export function evaluateApprovalResponse(
   };
 }
 
+type ApprovalTerminal = {
+  question(prompt: string): Promise<string>;
+  close(): void;
+};
+
+type ApprovalPromptOptions = {
+  inputIsTTY?: boolean;
+  outputIsTTY?: boolean;
+  createTerminal?: () => ApprovalTerminal;
+};
+
 export async function requestHumanApproval(
-  proposal: string
+  proposal: string,
+  options: ApprovalPromptOptions = {}
 ): Promise<ApprovalRecord> {
   const requestedAt = new Date();
   const proposalHash = hashProposal(proposal);
@@ -75,12 +87,17 @@ export async function requestHumanApproval(
     return blocked("Empty proposal cannot be approved.");
   }
 
-  if (!stdin.isTTY || !stdout.isTTY) {
+  const inputIsTTY = options.inputIsTTY ?? Boolean(stdin.isTTY);
+  const outputIsTTY = options.outputIsTTY ?? Boolean(stdout.isTTY);
+
+  if (!inputIsTTY || !outputIsTTY) {
     return blocked("Human approval requires an interactive terminal.");
   }
 
   const confirmation = `APPROVE ${proposalHash}`;
-  const terminal = createInterface({ input: stdin, output: stdout });
+  const terminal = options.createTerminal
+    ? options.createTerminal()
+    : createInterface({ input: stdin, output: stdout });
 
   try {
     console.log("\n🔐 HUMAN APPROVAL REQUIRED");
