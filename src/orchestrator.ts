@@ -9,6 +9,7 @@ import { createProviderFromModel } from "@future-agi/omega-core";
 import { nightwatchWorkflow } from "./omega/workflow.js";
 import { fetchSonarIssues } from "./services/sonarqube.js";
 import { reviewTirionProposal } from "./services/tirion.js";
+import { hashProposal, requestHumanApproval } from "./services/approval.js";
 import { collectSourceFiles } from "./services/source-collector.js";
 import {
   loadRecoveryState,
@@ -156,6 +157,33 @@ export async function runNightwatch(
       })
     : null;
 
+  const approvalRequestedAt = new Date();
+
+  let approval;
+
+  if (
+    result.status === "succeeded" &&
+    proposal.trim() &&
+    tirionReview?.verdict === "APPROVE"
+  ) {
+    approval = await requestHumanApproval(proposal);
+  } else {
+    const reason =
+      result.status !== "succeeded"
+        ? "Workflow did not succeed."
+        : !proposal.trim()
+          ? "No valid proposal was generated."
+          : "Tirion did not approve the proposal.";
+
+    approval = {
+      status: "BLOCKED" as const,
+      proposalHash: hashProposal(proposal),
+      requestedAt: approvalRequestedAt.toISOString(),
+      decidedAt: new Date().toISOString(),
+      reason
+    };
+  }
+
   const finishedAt = new Date().toISOString();
 
   const evidence = {
@@ -165,8 +193,10 @@ export async function runNightwatch(
     finishedAt,
     workflowResult: result,
     tirionReview,
+    approval,
     humanApprovalRequired: true,
-    patchApplied: false
+    patchApplied: false,
+    patchApplicationAvailable: false
   };
 
   const logName = `runs/${finishedAt.replace(/[:.]/g, "-")}.json`;
@@ -178,11 +208,12 @@ export async function runNightwatch(
   console.log("Steps:", result.steps.map((step) => step.nodeId));
   console.log("Evidence:", logName);
   console.log("Tirion verdict:", tirionReview?.verdict ?? "NOT RUN");
-  console.log("Human approval required: YES");
-  console.log("Patch applied: NO");
+  console.log("Human approval:", approval.status);
+  console.log("Approval reason:", approval.reason ?? "Exact confirmation received.");
+  console.log("Patch applied: NO (application is not implemented)");
   console.log("Recovery state:", checkpointPath);
 
-  if (result.status !== "succeeded") {
+  if (result.status !== "succeeded" || approval.status !== "APPROVED") {
     process.exitCode = 1;
   }
 }

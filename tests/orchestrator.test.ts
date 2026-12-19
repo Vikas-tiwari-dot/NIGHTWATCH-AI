@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   fetchSonarIssues: vi.fn(),
   collectSourceFiles: vi.fn(),
   reviewTirionProposal: vi.fn(),
+  requestHumanApproval: vi.fn(),
   saveRecoveryState: vi.fn(),
   loadRecoveryState: vi.fn(),
   mkdir: vi.fn(),
@@ -66,6 +67,11 @@ vi.mock("../src/services/tirion.js", () => ({
   reviewTirionProposal: mocks.reviewTirionProposal
 }));
 
+vi.mock("../src/services/approval.js", () => ({
+  hashProposal: () => "a".repeat(64),
+  requestHumanApproval: mocks.requestHumanApproval
+}));
+
 vi.mock("../src/recovery/checkpoint-store.js", () => ({
   saveRecoveryState: mocks.saveRecoveryState,
   loadRecoveryState: mocks.loadRecoveryState
@@ -119,6 +125,13 @@ describe("NIGHTWATCH orchestrator", () => {
     mocks.reviewTirionProposal.mockResolvedValue({
       verdict: "APPROVE",
       humanApprovalRequired: true
+    });
+
+    mocks.requestHumanApproval.mockResolvedValue({
+      status: "APPROVED",
+      proposalHash: "a".repeat(64),
+      requestedAt: "2026-12-19T10:00:00.000Z",
+      decidedAt: "2026-12-19T10:01:00.000Z"
     });
 
     mocks.createProviderFromModel.mockReturnValue({ id: "provider" });
@@ -321,6 +334,57 @@ describe("NIGHTWATCH orchestrator", () => {
 
     expect(savedState.checkpoints).toHaveLength(1);
     expect(savedState.checkpoints[0].id).toBe(checkpoint.id);
+  });
+
+
+  it("blocks human approval when Tirion rejects the proposal", async () => {
+    mocks.reviewTirionProposal.mockResolvedValue({
+      verdict: "REJECT",
+      humanApprovalRequired: true
+    });
+
+    await runNightwatch({ resumeMode: false, checkpointPath: "test-runs/recovery.json" });
+
+    expect(mocks.requestHumanApproval).not.toHaveBeenCalled();
+    const evidence = JSON.parse(mocks.writeFile.mock.calls[0][1]);
+    expect(evidence.approval.status).toBe("BLOCKED");
+    expect(evidence.approval.reason).toContain("Tirion");
+    expect(process.exitCode).toBe(1);
+    expect(evidence.patchApplied).toBe(false);
+  });
+
+  it("records human rejection without applying a patch", async () => {
+    mocks.requestHumanApproval.mockResolvedValue({
+      status: "REJECTED",
+      proposalHash: "a".repeat(64),
+      requestedAt: "2026-12-19T10:00:00.000Z",
+      decidedAt: "2026-12-19T10:01:00.000Z",
+      reason: "Exact proposal-bound confirmation was not provided."
+    });
+
+    await runNightwatch({ resumeMode: false, checkpointPath: "test-runs/recovery.json" });
+
+    const evidence = JSON.parse(mocks.writeFile.mock.calls[0][1]);
+    expect(evidence.approval.status).toBe("REJECTED");
+    expect(process.exitCode).toBe(1);
+    expect(evidence.patchApplied).toBe(false);
+    expect(evidence.patchApplicationAvailable).toBe(false);
+  });
+
+  it("blocks approval when no proposal is generated", async () => {
+    mocks.run.mockResolvedValue({
+      status: "succeeded",
+      steps: [{ nodeId: "fixer", output: { content: "" } }]
+    });
+
+    await runNightwatch({ resumeMode: false, checkpointPath: "test-runs/recovery.json" });
+
+    expect(mocks.requestHumanApproval).not.toHaveBeenCalled();
+    const evidence = JSON.parse(mocks.writeFile.mock.calls[0][1]);
+    expect(evidence.approval.status).toBe("BLOCKED");
+    expect(evidence.approval.reason).toContain("proposal");
+    expect(process.exitCode).toBe(1);
+    expect(evidence.patchApplied).toBe(false);
   });
 
 });
