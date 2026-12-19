@@ -1,3 +1,4 @@
+
 import { mkdir, writeFile } from "node:fs/promises";
 import {
   AgentWorkflowRunner,
@@ -9,6 +10,7 @@ import { createProviderFromModel } from "@future-agi/omega-core";
 import { nightwatchWorkflow } from "./omega/workflow.js";
 import { fetchSonarIssues } from "./services/sonarqube.js";
 import { reviewTirionProposal } from "./services/tirion.js";
+import { appendRunLogEvent } from "./services/run-logger.js";
 import { hashProposal, requestHumanApproval } from "./services/approval.js";
 import { collectSourceFiles } from "./services/source-collector.js";
 import {
@@ -16,7 +18,6 @@ import {
   saveRecoveryState,
   type RecoveryState
 } from "./recovery/checkpoint-store.js";
-
 
 export function extractProposal(output: unknown): string {
   if (typeof output === "string") {
@@ -53,6 +54,45 @@ export function extractProposal(output: unknown): string {
   return "";
 }
 
+export function hasActualUnifiedDiff(proposal: string): boolean {
+  const lines = proposal.split(/\r?\n/);
+
+  for (let i = 0; i < lines.length - 1; i++) {
+    if (!/^--- (?:a\/.+|\/dev\/null)$/.test(lines[i].trim())) {
+      continue;
+    }
+
+    if (!/^\+\+\+ (?:b\/.+|\/dev\/null)$/.test(lines[i + 1].trim())) {
+      continue;
+    }
+
+    let hasHunk = false;
+    let hasChangedLines = false;
+
+    for (let j = i + 2; j < lines.length; j++) {
+      const line = lines[j];
+
+      if (/^--- (?:a\/.+|\/dev\/null)$/.test(line.trim())) {
+        break;
+      }
+
+      if (/^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@(?:.*)$/.test(line.trim())) {
+        hasHunk = true;
+        continue;
+      }
+
+      if (hasHunk && (line.startsWith("+") || line.startsWith("-"))) {
+        hasChangedLines = true;
+      }
+    }
+
+    if (hasHunk && hasChangedLines) {
+      return true;
+    }
+  }
+
+  return false;
+}
 export interface OrchestratorOptions {
   resumeMode?: boolean;
   crashAfterScanner?: boolean;
@@ -64,9 +104,11 @@ export async function runNightwatch(
 ): Promise<void> {
   const resumeMode =
     options.resumeMode ?? process.argv.includes("--resume");
+
   const crashAfterScanner =
     options.crashAfterScanner ??
     process.argv.includes("--crash-after-scanner");
+
   const checkpointPath =
     options.checkpointPath ?? "runs/recovery-state.json";
 
@@ -97,7 +139,10 @@ export async function runNightwatch(
     const sonarResult = await fetchSonarIssues();
 
     workflowInput = JSON.stringify({
-      sourceCode: await collectSourceFiles(),
+      sourceCode:
+        sonarResult.issues.length === 0
+          ? ""
+          : await collectSourceFiles(),
       sonarIssues: sonarResult.issues,
       sonarIssueCount: sonarResult.total
     });
@@ -106,6 +151,28 @@ export async function runNightwatch(
   }
 
   const runStartedAt = recovery?.startedAt ?? new Date().toISOString();
+  let monitoringRunId = recovery?.runId ?? "pending";
+
+  const observedEvents: Array<{ event: string; nodeId?: string }> = [];
+
+  const flushObservedEvents = async () => {
+    const pending = observedEvents.splice(0);
+
+    for (const observed of pending) {
+      await appendRunLogEvent({
+        event: observed.event,
+        runId: monitoringRunId,
+        ...(observed.nodeId ? { details: { nodeId: observed.nodeId } } : {})
+      });
+    }
+  };
+
+  await appendRunLogEvent({
+    event: "workflow_started",
+    runId: monitoringRunId,
+    details: { mode: resumeMode ? "resumed" : "new" }
+  });
+
   const provider = createProviderFromModel("groq:openai/gpt-oss-120b");
   const omega = createOmega({ providers: [provider] });
 
@@ -120,6 +187,11 @@ export async function runNightwatch(
     durability: "sync",
 
     onEvent: (event) => {
+      observedEvents.push({
+        event: event.kind,
+        ...(event.nodeId ? { nodeId: event.nodeId } : {})
+      });
+
       if (event.kind === "workflow.step.finished" && event.step) {
         steps.push(event.step);
         console.log(`✅ Step completed: ${event.step.nodeId}`);
@@ -146,6 +218,18 @@ export async function runNightwatch(
       };
 
       await saveRecoveryState(checkpointPath, state);
+      monitoringRunId = context.workflowRunId;
+
+      await flushObservedEvents();
+
+      await appendRunLogEvent({
+        event: "checkpoint_saved",
+        runId: monitoringRunId,
+        details: {
+          phase: checkpoint.phase,
+          completedNodeIds: checkpoint.completedNodeIds
+        }
+      });
 
       console.log(
         `💾 Checkpoint saved: ${checkpoint.phase} | ${checkpoint.completedNodeIds.join(", ")}`
@@ -158,8 +242,16 @@ export async function runNightwatch(
         checkpoint.completedNodeIds.includes("scanner")
       ) {
         crashTriggered = true;
+
         console.log("\n⚡ INTENTIONAL CRASH AFTER SCANNER");
         console.log("Checkpoint safely persisted.");
+
+        await appendRunLogEvent({
+          event: "intentional_crash",
+          runId: monitoringRunId,
+          details: { exitCode: 91 }
+        });
+
         process.exit(91);
       }
     }
@@ -181,42 +273,77 @@ export async function runNightwatch(
         { input: workflowInput }
       );
 
+  await flushObservedEvents();
+
+  await appendRunLogEvent({
+    event: "workflow_finished",
+    runId: monitoringRunId,
+    details: { status: result.status }
+  });
+
   const fixerStep = result.steps.find((step) => step.nodeId === "fixer");
   const proposal = extractProposal(fixerStep?.output);
+  const hasActionableProposal = hasActualUnifiedDiff(proposal);
 
-  const tirionReview = result.status === "succeeded"
-    ? await reviewTirionProposal({
-        proposal,
-        sourceContext: workflowInput
-      })
-    : null;
+  const tirionReview =
+    result.status === "succeeded" && hasActionableProposal
+      ? await reviewTirionProposal({
+          proposal,
+          sourceContext: workflowInput
+        })
+      : null;
+
+  await appendRunLogEvent({
+    event: "tirion_review_completed",
+    runId: monitoringRunId,
+    details: { verdict: tirionReview?.verdict ?? "NOT_RUN" }
+  });
 
   const approvalRequestedAt = new Date();
 
   let approval;
 
-  if (
-    result.status === "succeeded" &&
-    proposal.trim() &&
-    tirionReview?.verdict === "APPROVE"
-  ) {
-    approval = await requestHumanApproval(proposal);
-  } else {
-    const reason =
-      result.status !== "succeeded"
-        ? "Workflow did not succeed."
-        : !proposal.trim()
-          ? "No valid proposal was generated."
-          : "Tirion did not approve the proposal.";
-
+  if (result.status !== "succeeded") {
     approval = {
       status: "BLOCKED" as const,
       proposalHash: hashProposal(proposal),
       requestedAt: approvalRequestedAt.toISOString(),
       decidedAt: new Date().toISOString(),
-      reason
+      reason: "Workflow did not succeed."
+    };
+  } else if (!proposal.trim()) {
+    approval = {
+      status: "BLOCKED" as const,
+      proposalHash: hashProposal(proposal),
+      requestedAt: approvalRequestedAt.toISOString(),
+      decidedAt: new Date().toISOString(),
+      reason: "No valid proposal was generated."
+    };
+  } else if (!hasActionableProposal) {
+    approval = {
+      status: "NOT_REQUIRED" as const,
+      proposalHash: hashProposal(proposal),
+      requestedAt: approvalRequestedAt.toISOString(),
+      decidedAt: new Date().toISOString(),
+      reason: "No code changes proposed; no approval required."
+    };
+  } else if (tirionReview?.verdict === "APPROVE") {
+    approval = await requestHumanApproval(proposal);
+  } else {
+    approval = {
+      status: "BLOCKED" as const,
+      proposalHash: hashProposal(proposal),
+      requestedAt: approvalRequestedAt.toISOString(),
+      decidedAt: new Date().toISOString(),
+      reason: "Tirion did not approve the proposal."
     };
   }
+
+  await appendRunLogEvent({
+    event: "approval_decided",
+    runId: monitoringRunId,
+    details: { status: approval.status, patchApplied: false }
+  });
 
   const finishedAt = new Date().toISOString();
 
@@ -228,7 +355,7 @@ export async function runNightwatch(
     workflowResult: result,
     tirionReview,
     approval,
-    humanApprovalRequired: true,
+    humanApprovalRequired: hasActionableProposal,
     patchApplied: false,
     patchApplicationAvailable: false
   };
@@ -237,17 +364,28 @@ export async function runNightwatch(
 
   await writeFile(logName, JSON.stringify(evidence, null, 2), "utf8");
 
+  await appendRunLogEvent({
+    event: "evidence_written",
+    runId: monitoringRunId,
+    details: { file: logName }
+  });
+
   console.log("\n📋 WORKFLOW RESULT");
   console.log("Status:", result.status);
   console.log("Steps:", result.steps.map((step) => step.nodeId));
   console.log("Evidence:", logName);
+  console.log("Actionable diff:", hasActionableProposal ? "YES" : "NO");
   console.log("Tirion verdict:", tirionReview?.verdict ?? "NOT RUN");
   console.log("Human approval:", approval.status);
   console.log("Approval reason:", approval.reason ?? "Exact confirmation received.");
   console.log("Patch applied: NO (application is not implemented)");
   console.log("Recovery state:", checkpointPath);
 
-  if (result.status !== "succeeded" || approval.status !== "APPROVED") {
+  if (
+    result.status !== "succeeded" ||
+    (approval.status !== "APPROVED" &&
+      approval.status !== "NOT_REQUIRED")
+  ) {
     process.exitCode = 1;
   }
 }

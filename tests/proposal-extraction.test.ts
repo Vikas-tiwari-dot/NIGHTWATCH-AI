@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractProposal } from "../src/orchestrator.js";
+import { extractProposal, hasActualUnifiedDiff } from "../src/orchestrator.js";
 
 describe("extractProposal", () => {
   it("extracts a direct string", () => {
@@ -35,5 +35,55 @@ describe("extractProposal", () => {
 
   it("rejects objects without supported content", () => {
     expect(extractProposal({ result: "Proposal" })).toBe("");
+  });
+});
+
+
+describe("hasActualUnifiedDiff", () => {
+  it("accepts a valid unified diff with changed lines", () => {
+    const diff = [
+      "--- a/src/example.ts",
+      "+++ b/src/example.ts",
+      "@@ -1 +1 @@",
+      "-const value = 1;",
+      "+const value = 2;"
+    ].join("\n");
+
+    expect(hasActualUnifiedDiff(diff)).toBe(true);
+  });
+
+  it("rejects an empty no-op diff", () => {
+    const diff = [
+      "--- a/",
+      "+++ b/"
+    ].join("\n");
+
+    expect(hasActualUnifiedDiff(diff)).toBe(false);
+  });
+
+  it("rejects plain text without diff headers", () => {
+    expect(hasActualUnifiedDiff("No changes required.")).toBe(false);
+  });
+
+  it("rejects file headers without a valid hunk", () => {
+    const diff = [
+      "--- a/src/example.ts",
+      "+++ b/src/example.ts",
+      "+const value = 2;"
+    ].join("\n");
+
+    expect(hasActualUnifiedDiff(diff)).toBe(false);
+  });
+
+  it("rejects malformed hunk headers", () => {
+    const diff = [
+      "--- a/src/example.ts",
+      "+++ b/src/example.ts",
+      "@@ invalid @@",
+      "-old",
+      "+new"
+    ].join("\n");
+
+    expect(hasActualUnifiedDiff(diff)).toBe(false);
   });
 });

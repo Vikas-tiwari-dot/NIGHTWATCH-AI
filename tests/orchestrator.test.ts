@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   loadRecoveryState: vi.fn(),
   mkdir: vi.fn(),
   writeFile: vi.fn(),
+  appendRunLogEvent: vi.fn(),
   createOmega: vi.fn(),
   createProviderFromModel: vi.fn()
 }));
@@ -63,6 +64,10 @@ vi.mock("../src/services/source-collector.js", () => ({
   collectSourceFiles: mocks.collectSourceFiles
 }));
 
+vi.mock("../src/services/run-logger.js", () => ({
+  appendRunLogEvent: mocks.appendRunLogEvent
+}));
+
 vi.mock("../src/services/tirion.js", () => ({
   reviewTirionProposal: mocks.reviewTirionProposal
 }));
@@ -91,7 +96,7 @@ const workflowResult = {
   steps: [
     {
       nodeId: "fixer",
-      output: { content: "Proposed safe change." }
+      output: { content: "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-old\n+new" }
     }
   ]
 } as any;
@@ -113,6 +118,7 @@ describe("NIGHTWATCH orchestrator", () => {
 
     mocks.mkdir.mockResolvedValue(undefined);
     mocks.writeFile.mockResolvedValue(undefined);
+    mocks.appendRunLogEvent.mockResolvedValue(undefined);
     mocks.saveRecoveryState.mockResolvedValue(undefined);
 
     mocks.fetchSonarIssues.mockResolvedValue({
@@ -155,7 +161,13 @@ describe("NIGHTWATCH orchestrator", () => {
 
     expect(mocks.reviewTirionProposal).toHaveBeenCalledWith(
       expect.objectContaining({
-        proposal: "Proposed safe change."
+        proposal: [
+          "--- a/src/example.ts",
+          "+++ b/src/example.ts",
+          "@@ -1 +1 @@",
+          "-old",
+          "+new"
+        ].join("\n")
       })
     );
 
@@ -251,24 +263,34 @@ describe("NIGHTWATCH orchestrator", () => {
     expect(process.exitCode).toBe(1);
   });
 
-  it("triggers intentional crash after scanner checkpoint", async () => {
+  it("stops immediately after persisting the intentional crash checkpoint", async () => {
+    const simulatedExit = new Error("SIMULATED_PROCESS_EXIT_91");
     const exitSpy = vi
       .spyOn(process, "exit")
-      .mockImplementation((() => undefined) as never);
+      .mockImplementation((() => {
+        throw simulatedExit;
+      }) as never);
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
     mocks.run.mockImplementation(async () => {
+      mocks.runnerOptions.onEvent({
+        kind: "workflow.step.finished",
+        nodeId: "scanner",
+        step: { nodeId: "scanner" }
+      });
       await mocks.runnerOptions.onCheckpoint(checkpoint, {
         workflowRunId: "run-crash"
       });
       return workflowResult;
     });
 
-    await runNightwatch({
-      resumeMode: false,
-      crashAfterScanner: true,
-      checkpointPath: "test-runs/crash.json"
-    });
+    await expect(
+      runNightwatch({
+        resumeMode: false,
+        crashAfterScanner: true,
+        checkpointPath: "test-runs/crash.json"
+      })
+    ).rejects.toBe(simulatedExit);
 
     expect(mocks.saveRecoveryState).toHaveBeenCalledWith(
       "test-runs/crash.json",
@@ -277,13 +299,41 @@ describe("NIGHTWATCH orchestrator", () => {
         checkpoint
       })
     );
-    expect(logSpy).toHaveBeenCalledWith(
-      "\n⚡ INTENTIONAL CRASH AFTER SCANNER"
-    );
+    expect(
+      logSpy.mock.calls.flat().join("\\n")
+    ).toContain("⚡ INTENTIONAL CRASH AFTER SCANNER");
     expect(logSpy).toHaveBeenCalledWith("Checkpoint safely persisted.");
     expect(exitSpy).toHaveBeenCalledWith(91);
-  });
+    expect(mocks.reviewTirionProposal).not.toHaveBeenCalled();
+    expect(mocks.writeFile).not.toHaveBeenCalled();
+    expect(mocks.appendRunLogEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "workflow.step.finished",
+        runId: "run-crash",
+        details: { nodeId: "scanner" }
+      })
+    );
+    expect(mocks.appendRunLogEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "checkpoint_saved",
+        runId: "run-crash"
+      })
+    );
+    expect(mocks.appendRunLogEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "intentional_crash",
+        runId: "run-crash"
+      })
+    );
 
+    const calls = mocks.appendRunLogEvent.mock.calls.map(([entry]) => entry.event);
+    expect(calls.indexOf("workflow.step.finished")).toBeLessThan(
+      calls.indexOf("checkpoint_saved")
+    );
+    expect(calls.indexOf("checkpoint_saved")).toBeLessThan(
+      calls.indexOf("intentional_crash")
+    );
+  });
 
   it("uses CLI resume flag and default checkpoint path when options are omitted", async () => {
     const hadResume = process.argv.includes("--resume");
@@ -349,6 +399,7 @@ describe("NIGHTWATCH orchestrator", () => {
     const evidence = JSON.parse(mocks.writeFile.mock.calls[0][1]);
     expect(evidence.approval.status).toBe("BLOCKED");
     expect(evidence.approval.reason).toContain("Tirion");
+    expect(evidence.humanApprovalRequired).toBe(true);
     expect(process.exitCode).toBe(1);
     expect(evidence.patchApplied).toBe(false);
   });
@@ -370,6 +421,36 @@ describe("NIGHTWATCH orchestrator", () => {
     expect(evidence.patchApplied).toBe(false);
     expect(evidence.patchApplicationAvailable).toBe(false);
   });
+
+
+  it("marks a no-op proposal NOT_REQUIRED and skips Tirion and human approval", async () => {
+    mocks.run.mockResolvedValue({
+      status: "succeeded",
+      steps: [
+        {
+          nodeId: "fixer",
+          output: { content: "No changes required." }
+        }
+      ]
+    });
+
+    await runNightwatch({
+      resumeMode: false,
+      checkpointPath: "test-runs/recovery.json"
+    });
+
+    expect(mocks.reviewTirionProposal).not.toHaveBeenCalled();
+    expect(mocks.requestHumanApproval).not.toHaveBeenCalled();
+
+    const evidence = JSON.parse(mocks.writeFile.mock.calls[0][1]);
+
+    expect(evidence.approval.status).toBe("NOT_REQUIRED");
+    expect(evidence.approval.reason).toContain("No code changes");
+    expect(evidence.humanApprovalRequired).toBe(false);
+    expect(evidence.patchApplied).toBe(false);
+    expect(process.exitCode).toBe(0);
+  });
+
 
   it("blocks approval when no proposal is generated", async () => {
     mocks.run.mockResolvedValue({

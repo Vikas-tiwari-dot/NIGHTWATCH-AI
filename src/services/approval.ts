@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 
-export type ApprovalStatus = "APPROVED" | "REJECTED" | "BLOCKED";
+export type ApprovalStatus =
+  | "APPROVED"
+  | "REJECTED"
+  | "BLOCKED"
+  | "NOT_REQUIRED";
 
 export interface ApprovalRecord {
   status: ApprovalStatus;
