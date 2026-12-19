@@ -48,15 +48,32 @@ describe("Tirion review service", () => {
     expect(mocks.mkdtemp).not.toHaveBeenCalled();
   });
 
-  it("rejects a proposal contradicted by source context", async () => {
+  it("sends source context to Tirion for independent review", async () => {
+    mocks.readFile
+      .mockResolvedValueOnce(JSON.stringify({
+        outcome: { status: "completed" },
+        exit_code: 0
+      }))
+      .mockResolvedValueOnce(JSON.stringify({
+        verdict: "REJECT",
+        findings: ["The proposal makes an unsupported API claim."],
+        false_positives: [],
+        safety_concerns: ["Verify the API claim against authoritative evidence."],
+        recommendation: "Reject pending verification."
+      }));
+
     const result = await reviewTirionProposal({
-      proposal: "Replace process.loadEnvFile because it is not a Node.js API.",
-      sourceContext: "Verified environment: Node.js v26.14.0, process.loadEnvFile is a function."
+      proposal: "process.loadEnvFile is not a supported Node.js API.",
+      sourceContext: 'Node.js v26.14.0: typeof process.loadEnvFile === "function".'
     });
 
     expect(result.verdict).toBe("REJECT");
-    expect(result.safety_concerns.length).toBeGreaterThan(0);
-    expect(mocks.execFileAsync).not.toHaveBeenCalled();
+    expect(mocks.execFileAsync).toHaveBeenCalledOnce();
+
+    const prompt = mocks.writeFile.mock.calls[0][1] as string;
+    expect(prompt).toContain("SOURCE CONTEXT:");
+    expect(prompt).toContain('typeof process.loadEnvFile === "function"');
+    expect(prompt).toContain("PROPOSAL:");
   });
 
   it("accepts a valid completed Tirion review", async () => {

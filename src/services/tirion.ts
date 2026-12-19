@@ -1,4 +1,3 @@
-import { guardProposal } from "./proposal-guard.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
@@ -84,19 +83,6 @@ export async function reviewTirionProposal(
   if (!input.proposal.trim()) {
     return rejectedReview("Empty proposal cannot be reviewed.");
   }
-    const guard = guardProposal(
-      input.proposal,
-      input.sourceContext ?? ""
-    );
-
-    if (!guard.safe) {
-      return {
-        ...rejectedReview("Proposal contradicted verified source context."),
-        findings: guard.findings,
-        safety_concerns: guard.findings
-      };
-    }
-
 
   const directory = await mkdtemp(
     path.join(tmpdir(), "nightwatch-tirion-")
