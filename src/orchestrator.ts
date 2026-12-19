@@ -17,6 +17,42 @@ import {
   type RecoveryState
 } from "./recovery/checkpoint-store.js";
 
+
+export function extractProposal(output: unknown): string {
+  if (typeof output === "string") {
+    return output.trim();
+  }
+
+  if (Array.isArray(output)) {
+    const textParts = output.filter(
+      (part): part is { type: "text"; text: string } =>
+        typeof part === "object" &&
+        part !== null &&
+        "type" in part &&
+        part.type === "text" &&
+        "text" in part &&
+        typeof part.text === "string"
+    );
+
+    if (textParts.length === 0 || textParts.length !== output.length) {
+      return "";
+    }
+
+    return textParts.map((part) => part.text).join("\n").trim();
+  }
+
+  if (
+    typeof output === "object" &&
+    output !== null &&
+    "content" in output &&
+    typeof output.content === "string"
+  ) {
+    return output.content.trim();
+  }
+
+  return "";
+}
+
 export interface OrchestratorOptions {
   resumeMode?: boolean;
   crashAfterScanner?: boolean;
@@ -146,9 +182,7 @@ export async function runNightwatch(
       );
 
   const fixerStep = result.steps.find((step) => step.nodeId === "fixer");
-  const fixerOutput = fixerStep?.output as { content?: unknown } | undefined;
-  const proposal =
-    typeof fixerOutput?.content === "string" ? fixerOutput.content : "";
+  const proposal = extractProposal(fixerStep?.output);
 
   const tirionReview = result.status === "succeeded"
     ? await reviewTirionProposal({
