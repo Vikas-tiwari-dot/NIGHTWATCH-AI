@@ -11,3 +11,11 @@ coverage/
 
 # Temporary test backups
 *.bak
+
+# NIGHTWATCH temporary backups and local test artifacts
+*.backup
+*.coverage-backup
+test-runs/
+
+# All timestamped backup files
+*backup*

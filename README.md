@@ -105,3 +105,30 @@ SonarQube Cloud analysis is configured for the main branch. Quality Gate verific
 Built by Team Twin Sparks for the Night Shift hackathon.
 
 Repository: https://github.com/Vikas-tiwari-dot/NIGHTWATCH-AI
+
+## Continuous Runner Safety
+
+The continuous runner is opt-in and refuses to start unless
+`NIGHTWATCH_CONFIRM_CONTINUOUS=YES` is explicitly set.
+
+The runner defaults to a six-hour duration, a maximum of 12 cycles,
+a five-second delay between cycles, and a 20-minute timeout per cycle.
+
+Do not start it unless you intend to run the actual NIGHTWATCH workflow.
+
+First SIGINT (Ctrl+C) requests graceful shutdown. A second shutdown
+signal attempts to force-terminate the active child process group.
+
+If a cycle times out, the runner sends SIGTERM and then SIGKILL after
+the configured grace period. If termination cannot be confirmed, the
+runner retains its lock for manual inspection.
+
+Runner session summaries and checkpoints are stored under
+`runs/continuous/`.
+
+A stale or invalid runner lock is never automatically deleted.
+Inspect the recorded PID and verify that no runner or workflow child
+is still active before manually removing `runs/continuous/.runner-lock`.
+
+Automatic patch application is disabled. The runner does not apply
+proposed patches.
