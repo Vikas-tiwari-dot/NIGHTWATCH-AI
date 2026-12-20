@@ -184,3 +184,57 @@ describe("interactive human approval", () => {
     }
   });
 });
+
+describe("non-interactive approval", () => {
+  it("never prompts or approves, even with a TTY and a correct terminal answer", async () => {
+    vi.stubEnv("NIGHTWATCH_NON_INTERACTIVE", "1");
+
+    try {
+      const proposal = "Proposed safe change.";
+      const question = vi.fn().mockResolvedValue(`APPROVE ${hashProposal(proposal)}`);
+      const createTerminal = vi.fn(() => ({ question, close: vi.fn() }));
+
+      const result = await requestHumanApproval(proposal, {
+        inputIsTTY: true,
+        outputIsTTY: true,
+        createTerminal: createTerminal as any
+      });
+
+      expect(result.status).toBe("BLOCKED");
+      expect(result.reason).toContain("Non-interactive run");
+      expect(result.proposalHash).toBe(hashProposal(proposal));
+      expect(createTerminal).not.toHaveBeenCalled();
+      expect(question).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe("approval prompt content", () => {
+  it("shows the full proposal before asking for confirmation", async () => {
+    const proposal = "--- a/src/x.ts\n+++ b/src/x.ts\n@@ -1 +1 @@\n-old\n+new";
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args) => {
+      logged.push(args.join(" "));
+    });
+    const question = vi.fn().mockResolvedValue("no");
+
+    try {
+      await requestHumanApproval(proposal, {
+        inputIsTTY: true,
+        outputIsTTY: true,
+        createTerminal: () => ({ question, close: vi.fn() }) as any
+      });
+    } finally {
+      spy.mockRestore();
+    }
+
+    const proposalIndex = logged.findIndex((line) => line.includes("+new"));
+    const hashIndex = logged.findIndex((line) => line.includes("Proposal SHA-256"));
+
+    expect(proposalIndex).toBeGreaterThanOrEqual(0);
+    expect(proposalIndex).toBeLessThan(hashIndex);
+    expect(question).toHaveBeenCalledOnce();
+  });
+});

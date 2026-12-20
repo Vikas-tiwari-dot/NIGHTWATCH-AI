@@ -70,6 +70,32 @@ describe("NIGHTWATCH AI workflow", () => {
     );
   });
 
+  it("gives the scanner the bounded workflow input and asks for self-contained excerpts", () => {
+    const scanner = graph.nodes.find((node) => node.id === "scanner");
+
+    expect(scanner?.config?.input).toContain("{{input}}");
+    expect(scanner?.config?.input).toContain("verbatim");
+    expect(scanner?.config?.agent?.instructions).toContain("excerpt");
+    expect(scanner?.config?.agent?.instructions).toContain(
+      "does NOT receive the original input"
+    );
+  });
+
+  it("does not hand the original workflow input to the fixer", () => {
+    const fixer = graph.nodes.find((node) => node.id === "fixer");
+    const template = fixer?.config?.input ?? "";
+
+    expect(template).toContain("{{nodes.scanner.content}}");
+    expect(template).not.toContain("{{input}}");
+    expect(template).not.toMatch(/\{\{\s*(input|nodes\.input)/);
+    expect(fixer?.config?.agent?.instructions).toContain(
+      "do NOT receive the original source input"
+    );
+    expect(fixer?.config?.agent?.instructions).toContain(
+      "code excerpt"
+    );
+  });
+
   it("configures the fixer to propose changes without applying them", () => {
     const fixer = graph.nodes.find((node) => node.id === "fixer");
 

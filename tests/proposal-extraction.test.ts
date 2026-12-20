@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { extractProposal, hasActualUnifiedDiff } from "../src/orchestrator.js";
+import {
+  containsDiffMarkers,
+  extractProposal,
+  hasActualUnifiedDiff
+} from "../src/orchestrator.js";
 
 describe("extractProposal", () => {
   it("extracts a direct string", () => {
@@ -85,5 +89,23 @@ describe("hasActualUnifiedDiff", () => {
     ].join("\n");
 
     expect(hasActualUnifiedDiff(diff)).toBe(false);
+  });
+});
+
+describe("containsDiffMarkers", () => {
+  it.each([
+    ["a git header", "diff --git a/x.ts b/x.ts"],
+    ["a hunk header", "text\n@@ -1,2 +1,2 @@\n-a\n+b"],
+    ["a +++ file header without b/", "--- src/x.ts\n+++ src/x.ts"]
+  ])("detects %s", (_name, text) => {
+    expect(containsDiffMarkers(text)).toBe(true);
+  });
+
+  it.each([
+    ["prose", "No changes are needed."],
+    ["a markdown rule", "---\nSummary\n---"],
+    ["an empty string", ""]
+  ])("ignores %s", (_name, text) => {
+    expect(containsDiffMarkers(text)).toBe(false);
   });
 });

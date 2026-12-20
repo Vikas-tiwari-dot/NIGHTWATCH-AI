@@ -12,7 +12,12 @@ import { fetchSonarIssues } from "./services/sonarqube.js";
 import { reviewTirionProposal } from "./services/tirion.js";
 import { appendRunLogEvent } from "./services/run-logger.js";
 import { hashProposal, requestHumanApproval } from "./services/approval.js";
-import { collectSourceFiles } from "./services/source-collector.js";
+import { EXIT_BLOCKED_PENDING_REVIEW, isNonInteractive } from "./exit-codes.js";
+import { collectTargetedSource } from "./services/source-collector.js";
+import {
+  buildWorkflowInput,
+  parseWorkflowInput
+} from "./services/payload-guard.js";
 import {
   loadRecoveryState,
   saveRecoveryState,
@@ -93,6 +98,21 @@ export function hasActualUnifiedDiff(proposal: string): boolean {
 
   return false;
 }
+/**
+ * True when text contains unified-diff markers (git header, hunk header or a
+ * "+++ " file header). Used so that malformed diffs are never mistaken for
+ * "no changes proposed".
+ */
+export function containsDiffMarkers(proposal: string): boolean {
+  return proposal
+    .split(/\r?\n/)
+    .some((line) =>
+      /^diff --git /.test(line) ||
+      /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/.test(line) ||
+      /^\+\+\+ \S/.test(line)
+    );
+}
+
 export interface OrchestratorOptions {
   resumeMode?: boolean;
   crashAfterScanner?: boolean;
@@ -123,6 +143,16 @@ export async function runNightwatch(
       throw new Error("Latest checkpoint is already finished. Start a new run.");
     }
 
+    try {
+      parseWorkflowInput(recovery.input);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+
+      throw new Error(
+        `Recovered checkpoint input is not safe to resume: ${reason} Start a new run.`
+      );
+    }
+
     console.log("\n♻️ Resuming NIGHTWATCH from saved checkpoint...");
     console.log("Previous run:", recovery.runId);
     console.log("Completed nodes:", recovery.checkpoint.completedNodeIds);
@@ -132,17 +162,21 @@ export async function runNightwatch(
   }
 
   let workflowInput: string;
+  let sourceContext: string;
 
   if (recovery) {
     workflowInput = recovery.input;
+    sourceContext = parseWorkflowInput(recovery.input).sourceCode;
   } else {
     const sonarResult = await fetchSonarIssues();
 
-    workflowInput = JSON.stringify({
-      sourceCode:
-        sonarResult.issues.length === 0
-          ? ""
-          : await collectSourceFiles(),
+    sourceContext =
+      sonarResult.issues.length === 0
+        ? ""
+        : await collectTargetedSource(sonarResult.issues);
+
+    workflowInput = buildWorkflowInput({
+      sourceCode: sourceContext,
       sonarIssues: sonarResult.issues,
       sonarIssueCount: sonarResult.total
     });
@@ -153,7 +187,11 @@ export async function runNightwatch(
   const runStartedAt = recovery?.startedAt ?? new Date().toISOString();
   let monitoringRunId = recovery?.runId ?? "pending";
 
-  const observedEvents: Array<{ event: string; nodeId?: string }> = [];
+  const observedEvents: Array<{
+    event: string;
+    nodeId?: string;
+    details?: Record<string, unknown>;
+  }> = [];
 
   const flushObservedEvents = async () => {
     const pending = observedEvents.splice(0);
@@ -162,16 +200,27 @@ export async function runNightwatch(
       await appendRunLogEvent({
         event: observed.event,
         runId: monitoringRunId,
-        ...(observed.nodeId ? { details: { nodeId: observed.nodeId } } : {})
+        ...(observed.details
+          ? { details: observed.details }
+          : observed.nodeId
+            ? { details: { nodeId: observed.nodeId } }
+            : {})
       });
     }
   };
 
-  await appendRunLogEvent({
+  const startedEvent = {
     event: "workflow_started",
-    runId: monitoringRunId,
     details: { mode: resumeMode ? "resumed" : "new" }
-  });
+  };
+
+  if (recovery) {
+    await appendRunLogEvent({ ...startedEvent, runId: monitoringRunId });
+  } else {
+    // A new run's real ID is only known at its first checkpoint. Buffer the
+    // start event so it is logged under that ID, not a shared placeholder.
+    observedEvents.push(startedEvent);
+  }
 
   const provider = createProviderFromModel("groq:openai/gpt-oss-120b");
   const omega = createOmega({ providers: [provider] });
@@ -283,13 +332,14 @@ export async function runNightwatch(
 
   const fixerStep = result.steps.find((step) => step.nodeId === "fixer");
   const proposal = extractProposal(fixerStep?.output);
-  const hasActionableProposal = hasActualUnifiedDiff(proposal);
+  const hasActionableProposal =
+    hasActualUnifiedDiff(proposal) || containsDiffMarkers(proposal);
 
   const tirionReview =
     result.status === "succeeded" && hasActionableProposal
       ? await reviewTirionProposal({
           proposal,
-          sourceContext: workflowInput
+          sourceContext
         })
       : null;
 
@@ -350,6 +400,7 @@ export async function runNightwatch(
   const evidence = {
     project: "NIGHTWATCH AI",
     mode: resumeMode ? "resumed" : "new",
+    runId: monitoringRunId,
     startedAt: runStartedAt,
     finishedAt,
     workflowResult: result,
@@ -386,6 +437,15 @@ export async function runNightwatch(
     (approval.status !== "APPROVED" &&
       approval.status !== "NOT_REQUIRED")
   ) {
-    process.exitCode = 1;
+    // In a non-interactive (continuous) run, a successful workflow whose
+    // actionable proposal is awaiting human review is an expected outcome,
+    // reported with its own exit code. Real failures still exit 1.
+    const awaitingReview =
+      isNonInteractive() &&
+      result.status === "succeeded" &&
+      hasActionableProposal &&
+      approval.status === "BLOCKED";
+
+    process.exitCode = awaitingReview ? EXIT_BLOCKED_PENDING_REVIEW : 1;
   }
 }

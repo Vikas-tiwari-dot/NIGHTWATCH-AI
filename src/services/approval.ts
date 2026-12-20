@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
+import { isNonInteractive } from "../exit-codes.js";
 
 export type ApprovalStatus =
   | "APPROVED"
@@ -87,6 +88,13 @@ export async function requestHumanApproval(
     return blocked("Empty proposal cannot be approved.");
   }
 
+  if (isNonInteractive()) {
+    return blocked(
+      "Non-interactive run: human approval cannot be requested. " +
+        "Review the saved evidence file; nothing was applied."
+    );
+  }
+
   const inputIsTTY = options.inputIsTTY ?? Boolean(stdin.isTTY);
   const outputIsTTY = options.outputIsTTY ?? Boolean(stdout.isTTY);
 
@@ -101,6 +109,9 @@ export async function requestHumanApproval(
 
   try {
     console.log("\n🔐 HUMAN APPROVAL REQUIRED");
+    console.log("\n----- PROPOSAL (what you are approving) -----");
+    console.log(proposal);
+    console.log("----- END PROPOSAL -----\n");
     console.log("Proposal SHA-256:", proposalHash);
     console.log("To approve this exact proposal, type:");
     console.log(confirmation);
