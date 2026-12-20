@@ -1,0 +1,149 @@
+{
+  "project": "NIGHTWATCH AI",
+  "runId": "workflow_run_a6bcd3f8-f185-4b91-82c3-924e3557ffb1",
+  "startedAt": "2026-12-20T12:32:31.351Z",
+  "input": "{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}",
+  "checkpoint": {
+    "id": "workflow_checkpoint_5c949c3d-19e0-40f8-ae16-4e580b11d178",
+    "phase": "failed",
+    "superstep": 1,
+    "createdAt": "2026-12-20T12:32:31.536Z",
+    "completedNodeIds": [
+      "input"
+    ],
+    "scheduledNodeIds": [
+      "input",
+      "scanner"
+    ],
+    "matchedEdgeIds": [
+      "input-scanner"
+    ],
+    "nextNodeIds": [],
+    "state": {
+      "input": "{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}",
+      "nodes": {
+        "input": "{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}"
+      },
+      "steps": [
+        {
+          "nodeId": "input",
+          "kind": "input",
+          "status": "succeeded",
+          "superstep": 0,
+          "startedAt": "2026-12-20T12:32:31.368Z",
+          "endedAt": "2026-12-20T12:32:31.370Z",
+          "input": "{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}",
+          "output": "{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}"
+        },
+        {
+          "nodeId": "scanner",
+          "kind": "agent",
+          "status": "failed",
+          "superstep": 1,
+          "startedAt": "2026-12-20T12:32:31.376Z",
+          "endedAt": "2026-12-20T12:32:31.536Z",
+          "input": "Analyze this workflow input. It is a JSON string containing:\n- sourceCode: line-numbered excerpts of the source lines reported by SonarQube (not complete files)\n- sonarIssues: unresolved SonarQube Cloud findings\n- sonarIssueCount: number of unresolved findings\n\nWorkflow input:\n{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}\n\nCorrelate the SonarQube findings with the source excerpts. Never invent findings.\nFor every finding, copy the relevant code lines verbatim, with their line numbers, so the next stage can work from your findings alone.",
+          "error": "Model provider groq:openai/gpt-oss-120b failed: 429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01knrwhmbte5cat8gmmsw7nh51` service tier `on_demand` on requests per day (RPD): Limit 100, Used 100, Requested 1. Please try again in 14m24s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing\",\"type\":\"requests\",\"code\":\"rate_limit_exceeded\"}}\n"
+        }
+      ]
+    },
+    "graphFingerprint": "a82bc3092137672829debc60fbef4cac064a02e621e3ef929279af4760cfa97a"
+  },
+  "steps": [
+    {
+      "nodeId": "input",
+      "kind": "input",
+      "status": "succeeded",
+      "superstep": 0,
+      "startedAt": "2026-12-20T12:32:31.368Z",
+      "endedAt": "2026-12-20T12:32:31.370Z",
+      "input": "{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}",
+      "output": "{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}"
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "workflow_checkpoint_7c58017e-696c-4cd7-b951-1cdb9a0b187c",
+      "phase": "after_superstep",
+      "superstep": 0,
+      "createdAt": "2026-12-20T12:32:31.372Z",
+      "completedNodeIds": [
+        "input"
+      ],
+      "scheduledNodeIds": [
+        "input"
+      ],
+      "matchedEdgeIds": [
+        "input-scanner"
+      ],
+      "nextNodeIds": [
+        "scanner"
+      ],
+      "state": {
+        "input": "{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}",
+        "nodes": {
+          "input": "{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}"
+        },
+        "steps": [
+          {
+            "nodeId": "input",
+            "kind": "input",
+            "status": "succeeded",
+            "superstep": 0,
+            "startedAt": "2026-12-20T12:32:31.368Z",
+            "endedAt": "2026-12-20T12:32:31.370Z",
+            "input": "{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}",
+            "output": "{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}"
+          }
+        ]
+      },
+      "graphFingerprint": "a82bc3092137672829debc60fbef4cac064a02e621e3ef929279af4760cfa97a"
+    },
+    {
+      "id": "workflow_checkpoint_5c949c3d-19e0-40f8-ae16-4e580b11d178",
+      "phase": "failed",
+      "superstep": 1,
+      "createdAt": "2026-12-20T12:32:31.536Z",
+      "completedNodeIds": [
+        "input"
+      ],
+      "scheduledNodeIds": [
+        "input",
+        "scanner"
+      ],
+      "matchedEdgeIds": [
+        "input-scanner"
+      ],
+      "nextNodeIds": [],
+      "state": {
+        "input": "{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}",
+        "nodes": {
+          "input": "{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}"
+        },
+        "steps": [
+          {
+            "nodeId": "input",
+            "kind": "input",
+            "status": "succeeded",
+            "superstep": 0,
+            "startedAt": "2026-12-20T12:32:31.368Z",
+            "endedAt": "2026-12-20T12:32:31.370Z",
+            "input": "{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}",
+            "output": "{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}"
+          },
+          {
+            "nodeId": "scanner",
+            "kind": "agent",
+            "status": "failed",
+            "superstep": 1,
+            "startedAt": "2026-12-20T12:32:31.376Z",
+            "endedAt": "2026-12-20T12:32:31.536Z",
+            "input": "Analyze this workflow input. It is a JSON string containing:\n- sourceCode: line-numbered excerpts of the source lines reported by SonarQube (not complete files)\n- sonarIssues: unresolved SonarQube Cloud findings\n- sonarIssueCount: number of unresolved findings\n\nWorkflow input:\n{\"sourceCode\":\"\",\"sonarIssues\":[],\"sonarIssueCount\":0}\n\nCorrelate the SonarQube findings with the source excerpts. Never invent findings.\nFor every finding, copy the relevant code lines verbatim, with their line numbers, so the next stage can work from your findings alone.",
+            "error": "Model provider groq:openai/gpt-oss-120b failed: 429 {\"error\":{\"message\":\"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01knrwhmbte5cat8gmmsw7nh51` service tier `on_demand` on requests per day (RPD): Limit 100, Used 100, Requested 1. Please try again in 14m24s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing\",\"type\":\"requests\",\"code\":\"rate_limit_exceeded\"}}\n"
+          }
+        ]
+      },
+      "graphFingerprint": "a82bc3092137672829debc60fbef4cac064a02e621e3ef929279af4760cfa97a"
+    }
+  ]
+}
