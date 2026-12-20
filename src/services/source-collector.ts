@@ -300,7 +300,7 @@ export async function collectTargetedSource(
 
   const blocks: string[] = [];
 
-  for (const relative of [...byPath.keys()].sort()) {
+  for (const relative of [...byPath.keys()].sort((a, b) => a.localeCompare(b))) {
     const topLevel = relative.split("/")[0];
     let allowedRootReal: string;
 
