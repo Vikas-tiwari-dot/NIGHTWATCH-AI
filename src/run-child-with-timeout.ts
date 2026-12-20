@@ -81,7 +81,19 @@ export function waitForChild(
       settled = true;
       cleanup();
 
-      if (timedOut) resolve(124);
+      if (timedOut) {
+        // The leader is gone, but descendants may remain in its process
+        // group. Best-effort cleanup; ESRCH just means the group is empty.
+        if (child.pid) {
+          try {
+            killGroup(-child.pid, "SIGKILL");
+          } catch {
+            // group already gone
+          }
+        }
+
+        resolve(124);
+      }
       else if (signal) resolve(1);
       else resolve(code ?? 1);
     };

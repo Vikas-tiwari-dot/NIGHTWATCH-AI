@@ -17,24 +17,23 @@ export const nightwatchWorkflow = defineWorkflow({
     agentStep("scanner", scanner, {
       inline: true,
       input: `Analyze this workflow input. It is a JSON string containing:
-- sourceCode: original source code
+- sourceCode: line-numbered excerpts of the source lines reported by SonarQube (not complete files)
 - sonarIssues: unresolved SonarQube Cloud findings
 - sonarIssueCount: number of unresolved findings
 
 Workflow input:
 {{input}}
 
-Correlate the SonarQube findings with the source code. Never invent findings.`
+Correlate the SonarQube findings with the source excerpts. Never invent findings.
+For every finding, copy the relevant code lines verbatim, with their line numbers, so the next stage can work from your findings alone.`
     }),
     agentStep("fixer", fixer, {
       inline: true,
-      input: `Original workflow input:
-{{input}}
-
-Scanner findings:
+      input: `Scanner findings (each contains a file path, line numbers and a code excerpt):
 {{nodes.scanner.content}}
 
-Review the findings and propose a minimal, safe unified diff.
+You do not receive the original source input. Use only the file paths, line numbers and code excerpts in the findings above.
+Propose a minimal, safe unified diff for each finding whose excerpt is sufficient, and say so when an excerpt is not sufficient.
 Do not apply changes. Do not claim tests passed.`
     }),
     outputStep("output")

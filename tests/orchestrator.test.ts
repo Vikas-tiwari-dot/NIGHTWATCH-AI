@@ -1,11 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   runnerOptions: undefined as any,
   run: vi.fn(),
   resume: vi.fn(),
   fetchSonarIssues: vi.fn(),
-  collectSourceFiles: vi.fn(),
+  collectTargetedSource: vi.fn(),
   reviewTirionProposal: vi.fn(),
   requestHumanApproval: vi.fn(),
   saveRecoveryState: vi.fn(),
@@ -61,7 +61,7 @@ vi.mock("../src/services/sonarqube.js", () => ({
 }));
 
 vi.mock("../src/services/source-collector.js", () => ({
-  collectSourceFiles: mocks.collectSourceFiles
+  collectTargetedSource: mocks.collectTargetedSource
 }));
 
 vi.mock("../src/services/run-logger.js", () => ({
@@ -105,7 +105,11 @@ const recoveryState = {
   project: "NIGHTWATCH AI",
   runId: "run-previous",
   startedAt: "2026-12-19T00:00:00.000Z",
-  input: '{"sourceCode":"existing source"}',
+  input: JSON.stringify({
+    sourceCode: "existing source",
+    sonarIssues: [],
+    sonarIssueCount: 0
+  }),
   checkpoint,
   steps: [],
   checkpoints: []
@@ -126,7 +130,7 @@ describe("NIGHTWATCH orchestrator", () => {
       total: 1
     });
 
-    mocks.collectSourceFiles.mockResolvedValue("source code");
+    mocks.collectTargetedSource.mockResolvedValue("source code");
 
     mocks.reviewTirionProposal.mockResolvedValue({
       verdict: "APPROVE",
@@ -155,7 +159,7 @@ describe("NIGHTWATCH orchestrator", () => {
     });
 
     expect(mocks.fetchSonarIssues).toHaveBeenCalledOnce();
-    expect(mocks.collectSourceFiles).toHaveBeenCalledOnce();
+    expect(mocks.collectTargetedSource).toHaveBeenCalledOnce();
     expect(mocks.run).toHaveBeenCalledOnce();
     expect(mocks.resume).not.toHaveBeenCalled();
 
@@ -190,7 +194,7 @@ describe("NIGHTWATCH orchestrator", () => {
 
     expect(mocks.loadRecoveryState).toHaveBeenCalledOnce();
     expect(mocks.fetchSonarIssues).not.toHaveBeenCalled();
-    expect(mocks.collectSourceFiles).not.toHaveBeenCalled();
+    expect(mocks.collectTargetedSource).not.toHaveBeenCalled();
     expect(mocks.resume).toHaveBeenCalledOnce();
     expect(mocks.run).not.toHaveBeenCalled();
   });
@@ -468,8 +472,422 @@ describe("NIGHTWATCH orchestrator", () => {
     expect(evidence.patchApplied).toBe(false);
   });
 
-});
+  describe("non-interactive (continuous runner) behavior", () => {
+    const blockedApproval = {
+      status: "BLOCKED",
+      proposalHash: "a".repeat(64),
+      requestedAt: "2026-01-01T00:00:00.000Z",
+      decidedAt: "2026-01-01T00:00:01.000Z",
+      reason: "Non-interactive run: human approval cannot be requested."
+    };
 
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("exits 3 (not a failure) when a successful workflow awaits human review", async () => {
+      vi.stubEnv("NIGHTWATCH_NON_INTERACTIVE", "1");
+      mocks.requestHumanApproval.mockResolvedValue(blockedApproval);
+
+      await runNightwatch({
+        resumeMode: false,
+        checkpointPath: "test-runs/recovery.json"
+      });
+
+      expect(process.exitCode).toBe(3);
+    });
+
+    it("also exits 3 when Tirion rejects an actionable proposal", async () => {
+      vi.stubEnv("NIGHTWATCH_NON_INTERACTIVE", "1");
+      mocks.reviewTirionProposal.mockResolvedValue({
+        verdict: "REJECT",
+        humanApprovalRequired: true
+      });
+
+      await runNightwatch({
+        resumeMode: false,
+        checkpointPath: "test-runs/recovery.json"
+      });
+
+      expect(mocks.requestHumanApproval).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(3);
+    });
+
+    it("still exits 1 when the workflow itself fails", async () => {
+      vi.stubEnv("NIGHTWATCH_NON_INTERACTIVE", "1");
+      mocks.run.mockResolvedValue({ ...workflowResult, status: "failed" });
+
+      await runNightwatch({
+        resumeMode: false,
+        checkpointPath: "test-runs/recovery.json"
+      });
+
+      expect(process.exitCode).toBe(1);
+    });
+
+    it("keeps exit code 1 for a blocked approval in interactive mode", async () => {
+      mocks.requestHumanApproval.mockResolvedValue(blockedApproval);
+
+      await runNightwatch({
+        resumeMode: false,
+        checkpointPath: "test-runs/recovery.json"
+      });
+
+      expect(process.exitCode).toBe(1);
+    });
+  });
+
+  describe("malformed diffs are not treated as 'no changes'", () => {
+    it("sends a diff-like proposal that fails strict validation through Tirion and approval", async () => {
+      mocks.run.mockResolvedValue({
+        status: "succeeded",
+        steps: [
+          {
+            nodeId: "fixer",
+            output: {
+              content: "--- src/example.ts\n+++ src/example.ts\n@@ -1 +1 @@\n-old\n+new"
+            }
+          }
+        ]
+      });
+
+      await runNightwatch({
+        resumeMode: false,
+        checkpointPath: "test-runs/recovery.json"
+      });
+
+      expect(mocks.reviewTirionProposal).toHaveBeenCalledOnce();
+      expect(mocks.requestHumanApproval).toHaveBeenCalledOnce();
+
+      const evidence = JSON.parse(mocks.writeFile.mock.calls[0][1]);
+
+      expect(evidence.humanApprovalRequired).toBe(true);
+      expect(evidence.approval.status).not.toBe("NOT_REQUIRED");
+    });
+  });
+
+  describe("run IDs in monitoring and evidence", () => {
+    it("logs workflow_started for a new run under its real run ID, never a placeholder", async () => {
+      mocks.run.mockImplementation(async () => {
+        await mocks.runnerOptions.onCheckpoint(checkpoint, {
+          workflowRunId: "run-real"
+        });
+
+        return workflowResult;
+      });
+
+      await runNightwatch({
+        resumeMode: false,
+        checkpointPath: "test-runs/recovery.json"
+      });
+
+      const events = mocks.appendRunLogEvent.mock.calls.map((call) => call[0]);
+      const started = events.find((event) => event.event === "workflow_started");
+
+      expect(started).toEqual({
+        event: "workflow_started",
+        runId: "run-real",
+        details: { mode: "new" }
+      });
+      expect(events.every((event) => event.runId === "run-real")).toBe(true);
+    });
+
+    it("writes the run ID into the evidence file", async () => {
+      mocks.run.mockImplementation(async () => {
+        await mocks.runnerOptions.onCheckpoint(checkpoint, {
+          workflowRunId: "run-real"
+        });
+
+        return workflowResult;
+      });
+
+      await runNightwatch({
+        resumeMode: false,
+        checkpointPath: "test-runs/recovery.json"
+      });
+
+      const evidence = JSON.parse(mocks.writeFile.mock.calls[0][1]);
+
+      expect(evidence.runId).toBe("run-real");
+    });
+
+    it("logs workflow_started immediately for a resumed run under the original ID", async () => {
+      mocks.loadRecoveryState.mockResolvedValue({
+        ...recoveryState,
+        input: JSON.stringify({
+          sourceCode: "",
+          sonarIssues: [],
+          sonarIssueCount: 0
+        })
+      });
+
+      await runNightwatch({
+        resumeMode: true,
+        checkpointPath: "test-runs/recovery.json"
+      });
+
+      expect(mocks.appendRunLogEvent.mock.calls[0][0]).toEqual({
+        event: "workflow_started",
+        runId: "run-previous",
+        details: { mode: "resumed" }
+      });
+    });
+  });
+
+  describe("payload protection", () => {
+    const sonarIssue = {
+      key: "ISSUE-1",
+      rule: "typescript:S1",
+      severity: "MAJOR",
+      type: "BUG",
+      component: "Vikas-tiwari-dot_NIGHTWATCH-AI:src/example.ts",
+      line: 3,
+      message: "Example"
+    };
+
+    const input = (overrides: Record<string, unknown> = {}) =>
+      JSON.stringify({
+        sourceCode: "existing source",
+        sonarIssues: [],
+        sonarIssueCount: 0,
+        ...overrides
+      });
+
+    it("collects only the source targeted by the SonarCloud issues", async () => {
+      mocks.fetchSonarIssues.mockResolvedValue({
+        issues: [sonarIssue],
+        total: 1
+      });
+      mocks.collectTargetedSource.mockResolvedValue("3: targeted excerpt");
+
+      await runNightwatch({
+        resumeMode: false,
+        checkpointPath: "test-runs/recovery.json"
+      });
+
+      expect(mocks.collectTargetedSource).toHaveBeenCalledWith([sonarIssue]);
+
+      const workflowInput = JSON.parse(mocks.run.mock.calls[0][1].input);
+
+      expect(workflowInput).toEqual({
+        sourceCode: "3: targeted excerpt",
+        sonarIssues: [sonarIssue],
+        sonarIssueCount: 1
+      });
+    });
+
+    it("gives Tirion only the selected source excerpts, not the whole workflow input", async () => {
+      mocks.fetchSonarIssues.mockResolvedValue({
+        issues: [sonarIssue],
+        total: 1
+      });
+      mocks.collectTargetedSource.mockResolvedValue("3: targeted excerpt");
+
+      await runNightwatch({
+        resumeMode: false,
+        checkpointPath: "test-runs/recovery.json"
+      });
+
+      expect(mocks.reviewTirionProposal).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceContext: "3: targeted excerpt" })
+      );
+
+      const tirionInput = mocks.reviewTirionProposal.mock.calls[0][0];
+
+      expect(tirionInput.sourceContext).not.toContain("sonarIssues");
+    });
+
+    it("does not read any source when SonarCloud reports no issues", async () => {
+      mocks.fetchSonarIssues.mockResolvedValue({ issues: [], total: 0 });
+
+      await runNightwatch({
+        resumeMode: false,
+        checkpointPath: "test-runs/recovery.json"
+      });
+
+      expect(mocks.collectTargetedSource).not.toHaveBeenCalled();
+      expect(JSON.parse(mocks.run.mock.calls[0][1].input).sourceCode).toBe("");
+    });
+
+    it("rejects oversized source context before Omega starts", async () => {
+      mocks.fetchSonarIssues.mockResolvedValue({
+        issues: [sonarIssue],
+        total: 1
+      });
+      mocks.collectTargetedSource.mockResolvedValue("x".repeat(20_000));
+
+      await expect(
+        runNightwatch({
+          resumeMode: false,
+          checkpointPath: "test-runs/recovery.json"
+        })
+      ).rejects.toThrow(/Source context is 20000 bytes.*Nothing was truncated/);
+
+      expect(mocks.run).not.toHaveBeenCalled();
+      expect(mocks.createProviderFromModel).not.toHaveBeenCalled();
+      expect(mocks.appendRunLogEvent).not.toHaveBeenCalled();
+      expect(mocks.writeFile).not.toHaveBeenCalled();
+      expect(mocks.saveRecoveryState).not.toHaveBeenCalled();
+    });
+
+    it("rejects an oversized total workflow input before Omega starts", async () => {
+      const issues = Array.from({ length: 300 }, (_, index) => ({
+        ...sonarIssue,
+        key: `ISSUE-${index}`,
+        message: "m".repeat(60)
+      }));
+
+      mocks.fetchSonarIssues.mockResolvedValue({
+        issues,
+        total: issues.length
+      });
+      mocks.collectTargetedSource.mockResolvedValue("3: small");
+
+      await expect(
+        runNightwatch({
+          resumeMode: false,
+          checkpointPath: "test-runs/recovery.json"
+        })
+      ).rejects.toThrow(/Workflow input is \d+ bytes/);
+
+      expect(mocks.run).not.toHaveBeenCalled();
+    });
+
+    it("stops before Omega when the source collector rejects a path", async () => {
+      mocks.fetchSonarIssues.mockResolvedValue({
+        issues: [{ ...sonarIssue, component: "proj:../../etc/passwd" }],
+        total: 1
+      });
+      mocks.collectTargetedSource.mockRejectedValue(
+        new Error("Unsupported SonarCloud component")
+      );
+
+      await expect(
+        runNightwatch({
+          resumeMode: false,
+          checkpointPath: "test-runs/recovery.json"
+        })
+      ).rejects.toThrow("Unsupported SonarCloud component");
+
+      expect(mocks.run).not.toHaveBeenCalled();
+    });
+
+    it("propagates SonarCloud retrieval failures without starting Omega", async () => {
+      mocks.fetchSonarIssues.mockRejectedValue(
+        new Error("SonarQube reported 2000 unresolved issues but only 1000 could be retrieved")
+      );
+
+      await expect(
+        runNightwatch({
+          resumeMode: false,
+          checkpointPath: "test-runs/recovery.json"
+        })
+      ).rejects.toThrow(/could be retrieved/);
+
+      expect(mocks.collectTargetedSource).not.toHaveBeenCalled();
+      expect(mocks.run).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        "an oversized legacy input",
+        JSON.stringify({
+          sourceCode: "x".repeat(34_000),
+          sonarIssues: [],
+          sonarIssueCount: 0
+        }),
+        /Workflow input is \d+ bytes/
+      ],
+      ["input that is not JSON", "{broken", /not valid JSON/],
+      ["input missing required fields", '{"sourceCode":"only"}', /'sonarIssues' must be an array/],
+      [
+        "an issue count that does not match its issues",
+        JSON.stringify({
+          sourceCode: "",
+          sonarIssues: [{}],
+          sonarIssueCount: 400
+        }),
+        /partial results/
+      ]
+    ])("refuses to resume with %s", async (_name, recoveredInput, message) => {
+      mocks.loadRecoveryState.mockResolvedValue({
+        ...recoveryState,
+        input: recoveredInput
+      });
+
+      await expect(
+        runNightwatch({
+          resumeMode: true,
+          checkpointPath: "test-runs/recovery.json"
+        })
+      ).rejects.toThrow(/Recovered checkpoint input is not safe to resume/);
+
+      await expect(
+        runNightwatch({
+          resumeMode: true,
+          checkpointPath: "test-runs/recovery.json"
+        })
+      ).rejects.toThrow(message);
+
+      expect(mocks.resume).not.toHaveBeenCalled();
+      expect(mocks.run).not.toHaveBeenCalled();
+      expect(mocks.createProviderFromModel).not.toHaveBeenCalled();
+      expect(mocks.saveRecoveryState).not.toHaveBeenCalled();
+      expect(mocks.appendRunLogEvent).not.toHaveBeenCalled();
+    });
+
+    it("resumes with the validated recovered input, original run ID, and recovered source excerpts for Tirion", async () => {
+      mocks.loadRecoveryState.mockResolvedValue({
+        ...recoveryState,
+        input: input({ sourceCode: "7: recovered excerpt" })
+      });
+
+      await runNightwatch({
+        resumeMode: true,
+        checkpointPath: "test-runs/recovery.json"
+      });
+
+      expect(mocks.resume).toHaveBeenCalledWith(
+        expect.anything(),
+        {
+          input: input({ sourceCode: "7: recovered excerpt" })
+        },
+        expect.objectContaining({ runId: "run-previous" })
+      );
+      expect(mocks.reviewTirionProposal).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceContext: "7: recovered excerpt" })
+      );
+    });
+
+    it("still preserves the original run ID in saved checkpoints when Omega reports a fresh one", async () => {
+      mocks.loadRecoveryState.mockResolvedValue({
+        ...recoveryState,
+        input: input()
+      });
+
+      mocks.resume.mockImplementation(async () => {
+        await mocks.runnerOptions.onCheckpoint(checkpoint, {
+          workflowRunId: "run-fresh-from-omega"
+        });
+
+        return workflowResult;
+      });
+
+      await runNightwatch({
+        resumeMode: true,
+        checkpointPath: "test-runs/recovery.json"
+      });
+
+      expect(mocks.saveRecoveryState.mock.calls[0][1].runId).toBe(
+        "run-previous"
+      );
+
+      for (const [event] of mocks.appendRunLogEvent.mock.calls) {
+        expect(event.runId).toBe("run-previous");
+      }
+    });
+  });
+});
 
 describe("unified diff validation", () => {
   it("rejects a file header without a matching new-file header", () => {
