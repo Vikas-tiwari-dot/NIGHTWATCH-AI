@@ -133,8 +133,15 @@ using exactly this structure:
   "findings": ["verified findings"],
   "false_positives": ["claims that are incorrect"],
   "safety_concerns": ["safety concerns"],
-  "recommendation": "short recommendation"
+  "recommendation": "A concise, non-empty explanation of the verdict and the next action."
 }
+
+The recommendation field is mandatory and MUST contain a meaningful
+non-empty sentence for BOTH APPROVE and REJECT verdicts.
+For APPROVE, explain briefly why the proposal is acceptable and state
+that human approval is still required before any action.
+For REJECT, explain the main reason and what must be fixed or verified.
+Never return an empty recommendation string.
 
 Reject proposals with unsupported assumptions, unsafe changes,
 or insufficient evidence. Approval means only that the proposal
