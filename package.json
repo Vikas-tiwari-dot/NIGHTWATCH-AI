@@ -10,7 +10,8 @@
     "start": "node dist/index.js",
     "test:watch": "vitest",
     "dashboard:api": "tsx src/dashboard-api.ts",
-    "omega:continuous": "tsx src/continuous-runner.ts"
+    "omega:continuous": "tsx src/continuous-runner.ts",
+    "preflight": "tsx src/preflight-cli.ts"
   },
   "repository": {
     "type": "git",

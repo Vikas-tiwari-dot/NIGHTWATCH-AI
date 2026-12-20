@@ -137,3 +137,72 @@ describe("child process timeout", () => {
     expect(child.listenerCount("error")).toBe(0);
   });
 });
+
+describe("process-group cleanup after a timeout", () => {
+  function fakeChild() {
+    const child: any = new EventEmitter();
+    child.pid = 4321;
+    child.kill = vi.fn(() => true);
+    return child;
+  }
+
+  it("also SIGKILLs the group when the leader exits on SIGTERM but descendants may remain", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const child = fakeChild();
+      const killGroup = vi.fn();
+      const result = waitForChild(child, 1000, 5000, killGroup, 5000);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      child.emit("close", 0, null);
+
+      await expect(result).resolves.toBe(124);
+      expect(killGroup.mock.calls).toEqual([
+        [-4321, "SIGTERM"],
+        [-4321, "SIGKILL"]
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tolerates the group already being gone", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const child = fakeChild();
+      const killGroup = vi
+        .fn()
+        .mockImplementationOnce(() => undefined)
+        .mockImplementationOnce(() => {
+          throw Object.assign(new Error("no such process"), { code: "ESRCH" });
+        });
+      const result = waitForChild(child, 1000, 5000, killGroup, 5000);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      child.emit("close", null, "SIGTERM");
+
+      await expect(result).resolves.toBe(124);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not signal the group when the child exits normally before the timeout", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const child = fakeChild();
+      const killGroup = vi.fn();
+      const result = waitForChild(child, 1000, 5000, killGroup, 5000);
+
+      child.emit("close", 0, null);
+
+      await expect(result).resolves.toBe(0);
+      expect(killGroup).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

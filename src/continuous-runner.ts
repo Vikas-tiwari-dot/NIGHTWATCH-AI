@@ -2,7 +2,14 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { runContinuous } from "./continuous-runner-core.js";
-import { assertContinuousOptIn } from "./continuous-runner-guard.js";
+import { existsSync } from "node:fs";
+import { formatPreflight, runPreflight } from "./preflight.js";
+import {
+  assertContinuousOptIn,
+  buildCycleSpawnOptions,
+  resolveContinuousConfig,
+  type ContinuousConfig
+} from "./continuous-runner-guard.js";
 import { createShutdownController } from "./runner-shutdown.js";
 import { waitForChild } from "./run-child-with-timeout.js";
 import {
@@ -11,20 +18,7 @@ import {
   type RunnerLock
 } from "./runner-lock.js";
 
-const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
-
-const durationMs = Number(
-  process.env.NIGHTWATCH_DURATION_MS ?? SIX_HOURS_MS
-);
-const cycleDelayMs = Number(
-  process.env.NIGHTWATCH_CYCLE_DELAY_MS ?? 5000
-);
-const maxCycles = process.env.NIGHTWATCH_MAX_CYCLES === undefined
-  ? undefined
-  : Number(process.env.NIGHTWATCH_MAX_CYCLES);
-const cycleTimeoutMs = Number(
-  process.env.NIGHTWATCH_CYCLE_TIMEOUT_MS ?? 20 * 60 * 1000
-);
+let config: ContinuousConfig;
 
 let activeChild: ChildProcess | undefined;
 
@@ -57,14 +51,7 @@ function runCycle(checkpointPath: string, remainingMs: number): Promise<number> 
   const child = spawn(
     process.execPath,
     ["--import", "tsx", "src/index.ts"],
-    {
-      stdio: "inherit",
-      detached: true,
-      env: {
-        ...process.env,
-        NIGHTWATCH_CHECKPOINT_PATH: checkpointPath
-      }
-    }
+    buildCycleSpawnOptions(checkpointPath, process.env)
   );
 
   activeChild = child;
@@ -77,7 +64,7 @@ function runCycle(checkpointPath: string, remainingMs: number): Promise<number> 
     }
   });
 
-  return waitForChild(child, Math.min(cycleTimeoutMs, remainingMs));
+  return waitForChild(child, Math.min(config.cycleTimeoutMs, remainingMs));
 }
 
 async function releaseLock(): Promise<void> {
@@ -101,19 +88,19 @@ async function releaseLock(): Promise<void> {
 async function main() {
   assertContinuousOptIn(process.env.NIGHTWATCH_CONFIRM_CONTINUOUS);
 
-  if (!Number.isFinite(durationMs) || durationMs <= 0) {
-    throw new Error("NIGHTWATCH_DURATION_MS must be positive.");
+  config = resolveContinuousConfig(process.env);
+
+  if (existsSync(".env")) {
+    process.loadEnvFile(".env");
   }
 
-  if (!Number.isFinite(cycleDelayMs) || cycleDelayMs < 0) {
-    throw new Error("NIGHTWATCH_CYCLE_DELAY_MS must be non-negative.");
+  // Offline only: no network call, no workflow, nothing executed.
+  const preflight = await runPreflight({ online: false });
+
+  if (!preflight.ok) {
+    throw new Error(`Preflight failed:\n${formatPreflight(preflight)}`);
   }
-  if (maxCycles !== undefined && (!Number.isInteger(maxCycles) || maxCycles <= 0)) {
-    throw new Error("NIGHTWATCH_MAX_CYCLES must be a positive integer.");
-  }
-  if (!Number.isFinite(cycleTimeoutMs) || cycleTimeoutMs <= 0) {
-    throw new Error("NIGHTWATCH_CYCLE_TIMEOUT_MS must be positive.");
-  }
+
 
   await acquireLock();
 
@@ -123,16 +110,16 @@ async function main() {
 
     console.log("\nNIGHTWATCH CONTINUOUS RUNNER");
     console.log("Session:", sessionId);
-    console.log("Duration hours:", durationMs / 3_600_000);
-    console.log("Maximum cycles:", maxCycles ?? "unlimited");
-    console.log("Cycle timeout minutes:", cycleTimeoutMs / 60000);
+    console.log("Duration hours:", config.durationMs / 3_600_000);
+    console.log("Maximum cycles:", config.maxCycles);
+    console.log("Cycle timeout minutes:", config.cycleTimeoutMs / 60000);
     console.log("Checkpoint directory:", sessionDir);
     console.log("Automatic patch application: DISABLED");
 
     const summary = await runContinuous({
-      durationMs,
-      cycleDelayMs,
-      maxCycles,
+      durationMs: config.durationMs,
+      cycleDelayMs: config.cycleDelayMs,
+      maxCycles: config.maxCycles,
       sessionDir,
       runCycle,
       shouldStop: shutdown.isStopping

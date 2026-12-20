@@ -1,5 +1,9 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import {
+  CYCLE_TIMEOUT_EXIT_CODE,
+  EXIT_BLOCKED_PENDING_REVIEW
+} from "./exit-codes.js";
 
 export interface ContinuousRunnerOptions {
   durationMs: number;
@@ -12,6 +16,22 @@ export interface ContinuousRunnerOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
+/** Sleeps in short slices so a shutdown request ends the wait promptly. */
+export async function sleepUnlessStopped(
+  ms: number,
+  shouldStop: () => boolean,
+  stepMs = 1000
+): Promise<void> {
+  let remaining = ms;
+
+  while (remaining > 0 && !shouldStop()) {
+    const slice = Math.min(stepMs, remaining);
+
+    await new Promise<void>((resolve) => setTimeout(resolve, slice));
+    remaining -= slice;
+  }
+}
+
 export async function runContinuous(options: ContinuousRunnerOptions) {
   const {
     durationMs,
@@ -21,7 +41,7 @@ export async function runContinuous(options: ContinuousRunnerOptions) {
     runCycle,
     shouldStop,
     now = Date.now,
-    sleep = (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+    sleep = (ms) => sleepUnlessStopped(ms, shouldStop)
   } = options;
 
   if (!Number.isFinite(durationMs) || durationMs <= 0) {
@@ -43,6 +63,8 @@ export async function runContinuous(options: ContinuousRunnerOptions) {
   let cyclesStarted = 0;
   let completedCycles = 0;
   let failedCycles = 0;
+  let blockedCycles = 0;
+  let deadlineInterruptedCycles = 0;
   let stopReason = "duration_reached";
   let failure: string | null = null;
 
@@ -64,7 +86,20 @@ export async function runContinuous(options: ContinuousRunnerOptions) {
 
       const exitCode = await runCycle(checkpointPath, remainingMs);
 
-      if (exitCode !== 0) {
+      // A cycle stopped by the runner's own timeout exactly because the total
+      // deadline was reached is the intended end of the run, not a failure.
+      if (
+        exitCode === CYCLE_TIMEOUT_EXIT_CODE &&
+        !shouldStop() &&
+        now() >= deadline
+      ) {
+        deadlineInterruptedCycles++;
+        failure = `Cycle ${cyclesStarted} was stopped at the run deadline`;
+        stopReason = "duration_reached";
+        break;
+      }
+
+      if (exitCode !== 0 && exitCode !== EXIT_BLOCKED_PENDING_REVIEW) {
         failedCycles++;
         failure = `Cycle ${cyclesStarted} exited with code ${exitCode}`;
         stopReason = shouldStop()
@@ -75,9 +110,13 @@ export async function runContinuous(options: ContinuousRunnerOptions) {
         break;
       }
 
-      // A zero exit means the cycle really completed, even if shutdown
-      // was requested while it was running.
+      // A zero exit, or the blocked-pending-review exit, means the cycle
+      // really completed, even if shutdown was requested while it ran.
       completedCycles++;
+
+      if (exitCode === EXIT_BLOCKED_PENDING_REVIEW) {
+        blockedCycles++;
+      }
 
       if (shouldStop()) {
         stopReason = "shutdown_requested";
@@ -93,7 +132,8 @@ export async function runContinuous(options: ContinuousRunnerOptions) {
     }
 
     if (!shouldStop() && now() < deadline) {
-      await sleep(cycleDelayMs);
+      // Never wait past the total deadline.
+      await sleep(Math.min(cycleDelayMs, Math.max(0, deadline - now())));
     }
   }
 
@@ -110,6 +150,8 @@ export async function runContinuous(options: ContinuousRunnerOptions) {
     cyclesStarted,
     completedCycles,
     failedCycles,
+    blockedCycles,
+    deadlineInterruptedCycles,
     stopReason,
     failure
   };
