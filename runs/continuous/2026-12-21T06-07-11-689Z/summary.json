@@ -1,0 +1,12 @@
+{
+  "startedAt": "2026-12-21T06:07:11.694Z",
+  "finishedAt": "2026-12-21T12:07:14.451Z",
+  "durationMs": 21600000,
+  "cyclesStarted": 12,
+  "completedCycles": 12,
+  "failedCycles": 0,
+  "blockedCycles": 0,
+  "deadlineInterruptedCycles": 0,
+  "stopReason": "duration_reached",
+  "failure": null
+}
