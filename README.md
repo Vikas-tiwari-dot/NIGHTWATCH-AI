@@ -206,3 +206,127 @@ npm run omega:continuous
 - Groq's free tier limits requests per minute and per day; a scanner plus fixer call in the same minute can still return 429. There is no retry or backoff, so such a cycle fails and stops the session.
 - Checkpoints from before the targeted-source change cannot be resumed (the workflow graph changed).
 - Tirion, Ollama and the network are external; a hung call is bounded only by the per-cycle timeout.
+
+---
+
+## Verified Six-Hour Continuous Execution Report
+
+<details>
+<summary><strong>Run summary — 21 December 2026</strong></summary>
+
+| Metric | Verified result |
+|---|---:|
+| Session ID | `2026-12-21T06-07-11-689Z` |
+| Start time | 11:37:11 AM IST |
+| Finish time | 5:37:14 PM IST |
+| Configured duration | 6 hours |
+| Actual recorded duration | 21,600,000 ms |
+| Cycles started | 12 |
+| Cycles completed | 12 |
+| Failed cycles | 0 |
+| Blocked cycles | 0 |
+| Deadline-interrupted cycles | 0 |
+| Stop reason | `duration_reached` |
+| Failure | `null` |
+
+The run completed its configured six-hour execution window. All 12 workflow cycles completed successfully, with no failed, blocked, or deadline-interrupted cycles.
+
+</details>
+
+### Execution evidence
+
+The complete execution evidence is committed to this repository:
+
+`runs/continuous/2026-12-21T06-07-11-689Z/`
+
+It contains:
+
+- `cycle-001.json` through `cycle-012.json`: individual cycle reports.
+- `summary.json`: final session summary.
+
+**Evidence files:** 13 JSON files.
+
+[Browse all six-hour execution reports](https://github.com/Vikas-tiwari-dot/NIGHTWATCH-AI/tree/main/runs/continuous/2026-12-21T06-07-11-689Z)
+
+### Cycle execution timeline
+
+All timestamps below are in Indian Standard Time (IST).
+
+| Cycle | Recorded start |
+|---|---|
+| 001 | 11:37 AM |
+| 002 | 12:07 PM |
+| 003 | 12:37 PM |
+| 004 | 1:07 PM |
+| 005 | 1:37 PM |
+| 006 | 2:07 PM |
+| 007 | 2:37 PM |
+| 008 | 3:08 PM |
+| 009 | 3:38 PM |
+| 010 | 4:08 PM |
+| 011 | 4:38 PM |
+| 012 | 5:08 PM |
+
+Each cycle has its own JSON report containing detailed execution information.
+
+### What this run demonstrates
+
+The six-hour execution provides evidence of:
+
+1. Repeated workflow execution over a six-hour period.
+2. Successful completion of all 12 scheduled cycles.
+3. No recorded cycle failures.
+4. No blocked cycles.
+5. No deadline-interrupted cycles.
+6. Successful termination at the configured duration.
+7. Persistent, inspectable JSON evidence for every cycle.
+
+### Important engineering observations
+
+This run must be interpreted accurately:
+
+- No actionable code diff was identified during these 12 cycles.
+- Tirion review was not invoked during these cycles because there was no actionable proposal to review.
+- Human approval was therefore not required during these cycles.
+- No source-code patch was applied.
+- The run demonstrates execution stability, not autonomous software modification or successful automatic bug fixing.
+
+Automatic patch application is not implemented in the current project.
+
+### Automated test verification
+
+After correcting the production entry-point configuration, the complete automated test suite was executed.
+
+| Verification | Result |
+|---|---:|
+| Test files passed | 25 / 25 |
+| Tests passed | 346 / 346 |
+| Tests failed | 0 |
+| Real Tirion CLI integration test | Passed |
+| Tirion integration test duration | 99.4 seconds |
+| Total test command duration | 99.79 seconds |
+
+The integration test sent an Omega proposal through the real Tirion CLI. Its human approval response was mocked as rejected, and no patch was applied.
+
+**Test result:** All 346 automated tests passed in the recorded test run.
+
+### Repository evidence commits
+
+The following commits preserve the relevant changes:
+
+| Commit | Description |
+|---|---|
+| `dc4d0cd` | Fix production entry-point configuration |
+| `1b21420` | Add six-hour continuous execution evidence |
+
+The evidence is tracked in Git rather than being left only in the local, Git-ignored runtime directory.
+
+### Overall verification statement
+
+NIGHTWATCH AI completed a recorded six-hour continuous execution session on 21 December 2026. The session completed all 12 cycles with zero failed cycles, zero blocked cycles, and zero deadline interruptions.
+
+The project also passed all 346 automated tests, including a real Tirion CLI integration test.
+
+These results demonstrate the tested workflow's execution stability and integration coverage. They do not establish production deployment readiness, autonomous patch application, or autonomous code improvement. Those capabilities require further implementation and verification.
+
+---
